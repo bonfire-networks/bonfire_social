@@ -73,6 +73,109 @@ defmodule Bonfire.Social.Edges do
     |> preload_inserted(subject, object)
   end
 
+  @doc """
+  Inserts an edge of any type (a like, a boost, ...) and then publishes it: finds the object's creator, builds the feeds to publish to (the given ones, plus a notification for the creator), inserts the edge with `insert/5`, pushes it live, and federates it.
+
+  `schema` is what `insert/5` takes: the edge's schema, or `{schema, table_id}` for an edge whose `table_id` is not the schema's own.
+
+  Options (all others go on to `insert/5`):
+  - `:boundary` - the preset the edge is created with
+  - `:to_feeds` - feeds to publish to, besides the creator's notification (default none)
+  - `:object_creator` - the object's creator, if the caller has it already (default: loaded from the object)
+  - `:notify_creator` - whether to notify the object's creator (default true)
+  - `:skip_live_push` - don't push the edge to live feeds
+  - `:skip_federation` - don't federate, return the edge
+  - `:skip_delivery` - store the federated activity without sending it to anyone
+  - `:find_existing` - a 0-arity function which finds the subject's existing edge: when the insert fails (a clash with an existing edge), its `{:ok, edge}` is returned instead of the error. Without it, the insert's error is returned as is.
+
+  ## Examples
+
+      > insert_and_publish(Like, %User{id: 1}, :like, %Post{id: 2}, boundary: "mentions")
+      {:ok, %Like{}}
+  """
+  def insert_and_publish(schema, subject, verb, object, opts \\ []) do
+    do_insert_and_publish(schema, subject, verb, object, opts)
+  rescue
+    e in Ecto.ConstraintError ->
+      if opts[:find_existing],
+        do: existing_or_error(opts[:find_existing], e),
+        else: reraise(e, __STACKTRACE__)
+  end
+
+  defp do_insert_and_publish(schema, subject, verb, object, opts) do
+    object_creator =
+      opts[:object_creator] ||
+        (
+          object_with_creator = Objects.preload_creator(object)
+          Objects.object_creator(object_with_creator)
+        )
+
+    notify_creator? = e(opts, :notify_creator, true)
+
+    opts =
+      Keyword.put(
+        opts,
+        :to_feeds,
+        List.wrap(opts[:to_feeds]) ++
+          if(notify_creator?,
+            do: Bonfire.Social.Feeds.maybe_creator_notification(subject, object_creator, opts),
+            else: []
+          )
+      )
+
+    case insert(schema, subject, verb, object, opts) do
+      {:ok, edge} ->
+        # livepush will need a list of feed IDs we published to
+        feed_ids =
+          for fp <- e(edge, :feed_publishes, []),
+              do: e(fp, :feed_id, nil)
+
+        # only notify the object's creator (not the subject themselves)
+        creator_notify_feeds =
+          if notify_creator? and id(subject) != id(object_creator),
+            do: [Bonfire.Social.Feeds.feed_id(:notifications, object_creator)],
+            else: []
+
+        if !opts[:skip_live_push] do
+          maybe_apply(Bonfire.Social.LivePush, :emit_live, [
+            edge,
+            feed_ids,
+            [
+              # shown as being about the object, rather than about the edge
+              object: Objects.preload_creator(object, force: true),
+              push_to_thread: false,
+              notify: creator_notify_feeds
+            ]
+          ])
+        end
+
+        if !opts[:skip_federation],
+          do:
+            Bonfire.Social.maybe_federate_and_gift_wrap_activity(subject, edge,
+              skip_delivery: opts[:skip_delivery]
+            )
+            |> debug("maybe_federated the edge"),
+          else: {:ok, edge}
+
+      {:error, e} = error ->
+        if opts[:find_existing], do: existing_or_error(opts[:find_existing], e), else: error
+
+      other ->
+        other
+    end
+  end
+
+  defp existing_or_error(find_existing, e) do
+    case find_existing.() do
+      {:ok, edge} ->
+        debug(edge, "the subject already has this edge")
+        {:ok, edge}
+
+      _ ->
+        error(e)
+    end
+  end
+
   # superset lists: not every edge-ish record has every assoc (e.g. Alias has no :activity) —
   # `prune: true` fits the list to the actual schema
   defp preload_inserted(inserted, %{} = subject, %{} = object) do

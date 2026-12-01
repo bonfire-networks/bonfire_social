@@ -221,4 +221,22 @@ defmodule Bonfire.Social.ExperiencedAsTest do
     assert Activities.experienced_as(bare) == :create
     assert Activities.experienced_as(activity_for(post)) == :write
   end
+
+  test "a join stays a join, whether or not its edge is loaded, unless its edge type is declared as something else" do
+    group_join = %{verb: %{verb: "Join"}, subject_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}
+
+    assert Activities.experienced_as(group_join) == :join
+
+    assert Activities.experienced_as(
+             Map.put(group_join, :edge, %{
+               table_id: Bonfire.Common.Types.table_id(Bonfire.Data.Social.Follow)
+             })
+           ) == :join
+
+    assert Activities.experienced_as(
+             Map.put(group_join, :edge, %{
+               table_id: Bonfire.Common.Types.table_id(Bonfire.Gatherings.RSVP.Going)
+             })
+           ) == :rsvp_going
+  end
 end

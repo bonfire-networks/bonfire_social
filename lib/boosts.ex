@@ -193,76 +193,22 @@ defmodule Bonfire.Social.Boosts do
   end
 
   defp do_boost(%{} = booster, %{} = boosted, opts \\ []) do
-    object_creator =
-      opts[:object_creator] ||
-        (
-          boosted =
-            Objects.preload_creator(boosted)
-            |> debug("boosted object")
-
-          Objects.object_creator(boosted)
-        )
-
-    # |> debug("the creator")
-
     # Use "public_remote" boundary for federated boosts
     boundary =
       if e(opts, :local, true) != false,
         do: "public",
         else: "public_remote"
 
-    # |> debug("boundary")
-
     opts =
-      opts
-      |> Keyword.merge(
+      Keyword.merge(opts,
         # TODO: get the preset for boosting from config and/or user's settings
         boundary: boundary,
         # to_circles: [id(object_creator)], # NOTE: commented out to avoid creating per-object ACLs - preset is sufficient
-        to_feeds:
-          [outbox: booster] ++
-            if(e(opts, :notify_creator, true),
-              do: Feeds.maybe_creator_notification(booster, object_creator, opts),
-              else: []
-            )
-        # |> debug("boost_to_feeds")
+        # the booster's outbox, whatever feeds the caller gave
+        to_feeds: [outbox: booster]
       )
 
-    with {:ok, boost} <- create(booster, boosted, opts) do
-      # livepush will need a list of feed IDs we published to
-      feed_ids =
-        for fp <- e(boost, :feed_publishes, []),
-            do: e(fp, :feed_id, nil)
-
-      # |> debug("published feed_ids")
-
-      # Only notify the post creator (not the booster themselves)
-      creator_notify_feeds =
-        if e(opts, :notify_creator, true) and id(booster) != id(object_creator),
-          do: [Feeds.feed_id(:notifications, object_creator)],
-          else: []
-
-      if !opts[:skip_live_push] do
-        maybe_apply(Bonfire.Social.LivePush, :emit_live, [
-          boost,
-          feed_ids,
-          [
-            # shown as being about what was boosted, rather than about the boost
-            object: Objects.preload_creator(boosted, force: true),
-            push_to_thread: false,
-            notify: creator_notify_feeds
-          ]
-        ])
-      end
-
-      if !opts[:skip_federation],
-        do:
-          Social.maybe_federate_and_gift_wrap_activity(booster, boost,
-            skip_delivery: opts[:skip_delivery]
-          )
-          |> debug("maybe_federated the boost"),
-        else: {:ok, boost}
-    end
+    Edges.insert_and_publish(Boost, booster, :boost, boosted, opts)
   end
 
   @doc """
@@ -467,6 +413,24 @@ defmodule Bonfire.Social.Boosts do
     boosted = e(boost, :edge, :object, nil) || e(boost, :edge, :object_id, nil)
     booster = subject || e(boost, :edge, :subject, nil) || e(boost, :edge, :subject_id, nil)
 
+    # the BOOST's id: it is what the announce points back at, and what dates it
+    announce(booster, boosted, Keyword.put(opts, :pointer_id, Enums.id(boost)))
+  end
+
+  @doc """
+  Federates an `Announce` of an object by a user, if both have an ActivityPub actor or object and the object is public. Anything else stays local, which isn't an error.
+
+  Options:
+  - `:pointer_id` - the id of the local record the announce points back at, which also dates it
+  - `:skip_delivery` - store the announce without sending it to anyone
+
+  ## Examples
+
+      iex> Bonfire.Social.Boosts.announce(booster, boosted, pointer_id: boost.id)
+      {:ok, _activity}
+
+  """
+  def announce(booster, boosted, opts \\ []) do
     with {:ok, booster} <-
            ActivityPub.Actor.get_cached(pointer: booster)
            |> tap(fn
@@ -488,8 +452,7 @@ defmodule Bonfire.Social.Boosts do
            end),
          # an object not addressed to Public (eg. a post in a group that doesn't federate, capped to `nonfederated`, yet with an AP object addressed to the group) can't be announced (`ActivityPub.announce/2` checks the same): the boost stays local, which isn't an error
          true <- ActivityPub.Utils.public?(object.data) do
-      # the BOOST's id: it is what the announce points back at, and what dates it
-      id = Enums.id(boost)
+      id = opts[:pointer_id]
 
       ActivityPub.announce(
         %{

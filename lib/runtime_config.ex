@@ -87,7 +87,8 @@ defmodule Bonfire.Social.RuntimeConfig do
               "People asking to follow you, to join a group you moderate, or to quote a post of yours"
             ),
           # an ask of a kind nobody is told about separately stays `:request`, and belongs here too
-          experiences: [:request, :follow_request, :join_request, :quote_request],
+          # `:quote_accepted` is never what `experienced_as/2` answers: it is only the wording of the header on an ask to quote that the reader already approved, which stays a `:quote_request` row everywhere else
+          experiences: [:request, :follow_request, :join_request, :quote_request, :quote_accepted],
           # a pair where the wording turns on who was asked: `for_object` when that is the reader (`for_subject` is when they asked, `other` anyone else). A bare `:request` has none, and is named after its edge instead ("Request to boost")
           phrases: %{
             follow_request: %{
@@ -96,7 +97,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             },
             # always asked of a group, which the row's preview names
             join_request: l("requested to join"),
-            quote_request: l("wants to quote your post")
+            quote_request: l("wants to quote your post"),
+            quote_accepted: l("quoted your post")
           },
           # per experience, since Mastodon has a type for each of these kinds of ask and none for the rest (so none for asking to join)
           masto: %{follow_request: :follow_request, quote_request: :quote},
@@ -202,10 +204,11 @@ defmodule Bonfire.Social.RuntimeConfig do
         quote: %{
           name_pluralized: l("Quotes"),
           chip: :unimplemented,
-          # `:quote` is the ask to quote once approved, read by the one who made it. Its row is the quote post's own card, so it has no phrase
+          # `:quote` is the ask to quote once approved, read by the one who made it. Its row is a header naming who approved it (the author of the quoted post), then the quoted post
           # experiences: [:quote, :quote_approved],
           # phrases: %{quote_approved: l("Your quote of the post is approved")},
           experiences: [:quote],
+          phrases: %{quote: l("approved your quote")},
           path_aliases: ["quotes"]
         },
         # direct messages, so they have switches of their own rather than falling to Other's, where quieting votes and pins would also silence them. A row but no chip, and no "Show in Latest" switch (`centre: false`), since messages arrive in the inbox and never in the notifications feed
@@ -239,10 +242,14 @@ defmodule Bonfire.Social.RuntimeConfig do
             ),
           # a reply with nothing the reader wrote above it, which reached them because they follow that discussion (`experienced_as/3` knows it where the fan-out says so): the same line the Replies chip's `reply_to_creators` draws
           # and a join, which is "You are now a member of" to the one who joined (their request, granted) and "joined" to anyone else
-          experiences: [:thread_reply, :join],
+          # and an answer to an event, which is a join too (its verb) that its edge tells apart (`edge_experiences`)
+          experiences: [:thread_reply, :join, :rsvp_going, :rsvp_interested, :rsvp_not_going],
           phrases: %{
             thread_reply: l("replied in a discussion you follow"),
-            join: %{for_subject: l("You are now a member of"), other: l("joined")}
+            join: %{for_subject: l("You are now a member of"), other: l("joined")},
+            rsvp_going: l("is going to"),
+            rsvp_interested: l("is interested in"),
+            rsvp_not_going: l("can't go to")
           },
           catch_all: true,
           # what a Mastodon client's list selects this by: a new post from someone the reader asked to hear from is Mastodon's `status`. Without it the Mastodon list never queries this category, so a bell post never reaches a client

@@ -192,78 +192,18 @@ defmodule Bonfire.Social.Likes do
   end
 
   def do_like(%{} = liker, %{} = liked, opts \\ []) do
-    object_creator =
-      (opts[:object_creator] ||
-         (
-           liked =
-             Objects.preload_creator(liked)
-             |> debug("liked object")
-
-           Objects.object_creator(liked)
-         ))
-      |> debug("the creator")
-
     opts =
-      opts
-      |> Keyword.merge(
+      Keyword.merge(opts,
         # TODO: make configurable
         boundary: "mentions",
         # to_circles: [id(object_creator)], # NOTE: commented out to avoid creating per-object ACLs - preset is sufficient
-        to_feeds: Feeds.maybe_creator_notification(liker, object_creator, opts)
+        # no feeds besides the creator's notification, whatever the caller gave
+        to_feeds: [],
+        # `:see` rather than the `:read` a single load asks for: this only finds the liker's own like, and `:like` can be granted without `:read`
+        find_existing: fn -> get(liker, liked, verbs: [:see]) end
       )
 
-    case create(liker, liked, opts) do
-      {:ok, like} ->
-        # livepush will need a list of feed IDs we published to
-        feed_ids =
-          for fp <- e(like, :feed_publishes, []),
-              do: e(fp, :feed_id, nil)
-
-        # Only notify the post creator (not the liker themselves)
-        creator_notify_feeds =
-          if id(liker) != id(object_creator),
-            do: [Feeds.feed_id(:notifications, object_creator)],
-            else: []
-
-        maybe_apply(Bonfire.Social.LivePush, :emit_live, [
-          like,
-          feed_ids,
-          [
-            # shown as being about what was liked, rather than about the like
-            object: Objects.preload_creator(liked, force: true),
-            push_to_thread: false,
-            notify: creator_notify_feeds
-          ]
-        ])
-
-        if !opts[:skip_federation],
-          do:
-            Social.maybe_federate_and_gift_wrap_activity(liker, like)
-            |> debug("maybe_federated the boost"),
-          else: {:ok, like}
-
-      {:error, e} ->
-        # `:see` rather than the `:read` a single load asks for: this only finds the liker's own like, and `:like` can be granted without `:read`
-        case get(liker, liked, verbs: [:see]) do
-          {:ok, like} ->
-            debug(like, "the user already likes this object")
-            {:ok, like}
-
-          _ ->
-            error(e)
-        end
-    end
-  rescue
-    e in Ecto.ConstraintError ->
-      # `:see`, as above
-      case get(liker, liked, verbs: [:see]) do
-        {:ok, like} ->
-          debug(like, "the user already likes this object")
-          {:ok, like}
-
-        _ ->
-          error(e)
-      end
+    Edges.insert_and_publish(like_schema(opts), liker, :like, liked, opts)
   end
 
   @doc """
@@ -421,33 +361,32 @@ defmodule Bonfire.Social.Likes do
     )
   end
 
-  defp create(subject, object, opts) do
-    do_create(subject, object, opts[:reaction_emoji], opts[:reaction_media], opts)
+  # the schema to insert the like with: a reaction's like holds the emoji's (or the media's) id as its `table_id`
+  defp like_schema(opts), do: like_schema(opts[:reaction_emoji], opts[:reaction_media])
+
+  defp like_schema(emoji_id, _) when is_binary(emoji_id) do
+    {Like, Types.uid!(emoji_id)}
   end
 
-  defp do_create(subject, object, emoji_id, _, opts) when is_binary(emoji_id) do
-    Edges.insert({Like, Types.uid!(emoji_id)}, subject, :like, object, opts)
-  end
-
-  defp do_create(subject, object, {emoji, meta}, _, opts) when is_binary(emoji) and emoji != "" do
-    # TODO put in separate Virtual instead so they can be reused: 
+  defp like_schema({emoji, meta}, _) when is_binary(emoji) and emoji != "" do
+    # TODO put in separate Virtual instead so they can be reused:
     with {:ok, emoji} <-
            get_or_create_emoji(emoji, meta)
            |> debug() do
-      Edges.insert({Like, Types.uid!(emoji)}, subject, :like, object, opts)
+      {Like, Types.uid!(emoji)}
     else
       e ->
         error(e)
-        do_create(subject, object, nil, nil, opts)
+        like_schema(nil, nil)
     end
   end
 
-  defp do_create(subject, object, _, media_id, opts) when is_binary(media_id) do
-    Edges.insert({Like, media_id}, subject, :like, object, opts)
+  defp like_schema(_, media_id) when is_binary(media_id) do
+    {Like, media_id}
   end
 
-  defp do_create(subject, object, _, _, opts) do
-    Edges.insert(Like, subject, :like, object, opts)
+  defp like_schema(_, _) do
+    Like
   end
 
   def get_or_create_emoji(emoji, meta) do

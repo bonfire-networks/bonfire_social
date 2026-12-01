@@ -2956,8 +2956,16 @@ defmodule Bonfire.Social.Activities do
 
         # a follow or join the reader made themself (their request, granted) is the same kind as anyone's: the wording tells them apart by their role (`Notifications.phrase_for/4`)
         verb ->
-          verb
+          edge_experience(activity) || verb
       end
+    end
+  end
+
+  # an edge type can name what its activity was for, beyond what its verb says (answers to an event are all a `:join`): extensions declare that as `edge_experiences`, from the edge's table id to the experience. Only where the activity's edge is loaded, which is nil elsewhere
+  defp edge_experience(activity) do
+    case e(activity, :edge, :table_id, nil) do
+      nil -> nil
+      table_id -> Map.get(Config.get([__MODULE__, :edge_experiences], %{}), table_id)
     end
   end
 
