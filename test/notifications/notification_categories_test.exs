@@ -52,6 +52,7 @@ defmodule Bonfire.Social.NotificationCategoriesTest do
              :rsvp_interested,
              :rsvp_not_going
            ]
+
     # and Latest claims nothing, so nothing resolves to it by experience
     assert Notifications.experiences_for(:latest) == []
   end
