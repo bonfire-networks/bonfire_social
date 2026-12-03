@@ -269,7 +269,9 @@ defmodule Bonfire.Social.APActivities do
 
       changeset = APActivity.changeset(existing, %{json: json})
 
-      Bonfire.Files.maybe_update_media_assoc(character, existing, changeset, attrs) ||
+      files = maybe_module(Bonfire.Files)
+
+      (files && files.maybe_update_media_assoc(character, existing, changeset, attrs)) ||
         repo().update(changeset)
     else
       existing
@@ -332,9 +334,13 @@ defmodule Bonfire.Social.APActivities do
   # images, and every type without a card would show none at all.
   # TODO clean up: we shouldn't be reaching into the Acts outside of Epics
   defp maybe_attach_media(changeset, object, current_user) do
-    case Bonfire.Files.ap_receive_media(current_user, object) do
-      [] -> changeset
-      media -> Bonfire.Files.Acts.AttachMedia.cast(changeset, media)
+    with files when not is_nil(files) <- maybe_module(Bonfire.Files),
+         attach_media when not is_nil(attach_media) <-
+           maybe_module(Bonfire.Files.Acts.AttachMedia),
+         [_ | _] = media <- files.ap_receive_media(current_user, object) do
+      attach_media.cast(changeset, media)
+    else
+      _ -> changeset
     end
   end
 
@@ -489,20 +495,23 @@ defmodule Bonfire.Social.APActivities do
   defp extract_all_nested_object_ids_from_json(activities) do
     activities
     |> List.wrap()
-    |> Enum.reduce({[], MapSet.new()}, fn activity, acc ->
-      case activity do
-        %{json: json} when is_map(json) ->
-          extract_all_nested_object_ids_from_map(json)
+    |> Enum.reduce({[], MapSet.new()}, fn activity, {data_acc, fields_acc} ->
+      {data, fields} =
+        case activity do
+          %{json: json} when is_map(json) ->
+            extract_all_nested_object_ids_from_map(json)
 
-        %{object: %{json: json}} when is_map(json) ->
-          extract_all_nested_object_ids_from_map(json)
+          %{object: %{json: json}} when is_map(json) ->
+            extract_all_nested_object_ids_from_map(json)
 
-        %{activity: %{object: %{json: json}}} when is_map(json) ->
-          extract_all_nested_object_ids_from_map(json)
+          %{activity: %{object: %{json: json}}} when is_map(json) ->
+            extract_all_nested_object_ids_from_map(json)
 
-        _ ->
-          {[], MapSet.new()}
-      end
+          _ ->
+            {[], MapSet.new()}
+        end
+
+      {data ++ data_acc, MapSet.union(fields_acc, fields)}
     end)
     |> then(fn {data, fields} -> {Enum.uniq(data), MapSet.to_list(fields)} end)
   end

@@ -6,14 +6,8 @@ defmodule Bonfire.Social.Quotes do
   accepting/rejecting requests, and verifying quote authorizations.
   """
 
-  alias Bonfire.Data.Social.Request
-  alias Bonfire.Social.Activities
-  alias Bonfire.Social.Edges
   alias Bonfire.Social.Requests
-  alias Bonfire.Social.PostContents
   alias Bonfire.Social
-  alias Bonfire.Tag
-  alias Bonfire.Data.Edges.Edge
 
   import Untangle
   use Arrows
@@ -610,7 +604,7 @@ defmodule Bonfire.Social.Quotes do
     end
   end
 
-  defp federate_reject(:delete, request, quote_object, quoted_object) do
+  defp federate_reject(:delete, _request, quote_object, _quoted_object) do
     with {:ok, ap_quote_object} <-
            ActivityPub.Object.get_cached(pointer: quote_object)
            |> info("ap_quote_object"),
@@ -632,7 +626,7 @@ defmodule Bonfire.Social.Quotes do
     end
   end
 
-  defp federate_reject(_reject, request, quote_object, quoted_object) do
+  defp federate_reject(_reject, _request, quote_object, quoted_object) do
     quoted_object_creator =
       e(quoted_object, :created, :creator, nil) ||
         e(quoted_object, :created, :creator_id, nil)
@@ -835,12 +829,9 @@ defmodule Bonfire.Social.Quotes do
     end
   end
 
-  defp verify_authorization_data(%{data: auth_data} = authorization, quote_post, quoted_object) do
+  defp verify_authorization_data(%{data: auth_data}, quote_post, quoted_object) do
     quote_post = repo().maybe_preload(quote_post, [:created])
     quoted_object = repo().maybe_preload(quoted_object, [:created])
-
-    quote_post_author_id =
-      e(quote_post, :created, :creator_id, nil) || id(quote_post)
 
     quoted_object_creator_id =
       e(quoted_object, :created, :creator_id, nil) || id(quoted_object)
@@ -889,7 +880,7 @@ defmodule Bonfire.Social.Quotes do
 
   def ap_publish_activity(
         subject,
-        verb,
+        _verb,
         request
       ) do
     info(request, "Publishing QuoteRequest activity")
@@ -945,7 +936,7 @@ defmodule Bonfire.Social.Quotes do
   end
 
   def ap_receive_activity(
-        subject,
+        _subject,
         %{data: %{"type" => "QuoteRequest", "actor" => actor} = data} = quote_request_activity,
         quoted_object
       ) do

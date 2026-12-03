@@ -26,7 +26,6 @@ defmodule Bonfire.Social.Activities do
   # alias Bonfire.Data.Social.Flag
   # alias Bonfire.Data.Social.Replied
   alias Bonfire.Data.Social.Seen
-  alias Bonfire.Data.Edges.Request
   alias Bonfire.Data.Edges.Edge
   alias Bonfire.Data.AccessControl.Verb
   alias Bonfire.Data.Identity.User
@@ -34,7 +33,6 @@ defmodule Bonfire.Social.Activities do
   alias Bonfire.Boundaries.Verbs
   alias Ecto.Changeset
   # alias Bonfire.Social.Edges
-  alias Bonfire.Social.Feeds
   alias Bonfire.Social.FeedActivities
   alias Bonfire.Social.Objects
 
@@ -1136,7 +1134,7 @@ defmodule Bonfire.Social.Activities do
       > maybe_preload_subject(query, [1, 2, 3], [])
       # returns query with subject included only if subject.id not in [1, 2, 3]
   """
-  def maybe_preload_subject(query, [], opts) do
+  def maybe_preload_subject(query, [], _opts) do
     query
     |> proload(
       activity: [
@@ -1154,7 +1152,7 @@ defmodule Bonfire.Social.Activities do
     |> maybe_preload_subject_peered(true)
   end
 
-  def maybe_preload_subject(query, skip_loading_user_ids, opts) do
+  def maybe_preload_subject(query, skip_loading_user_ids, _opts) do
     # optimisation: only includes the subject if different current_user
     query
     |> proload([:activity])
@@ -1725,7 +1723,7 @@ defmodule Bonfire.Social.Activities do
         # debug(verb_ids, label: "filter by verb_ids")
         where(query, [activity: activity], activity.verb_id in ^verb_ids)
 
-      other ->
+      _other ->
         # debug(other, label: "no verb_ids")
         query
     end
@@ -2429,11 +2427,11 @@ defmodule Bonfire.Social.Activities do
   """
   # this is a hack to mimic the old structure of the data provided to
   # the activity component, which will we refactor soon(tm)
-  def activity_under_media(%{activity: %{media: %{id: _} = media} = activity} = top_object) do
+  def activity_under_media(%{activity: %{media: %{id: _} = media} = activity}) do
     activity_under_media(activity, media)
   end
 
-  def activity_under_media(%{activity: %{media: [%{id: _} = media]} = activity} = top_object) do
+  def activity_under_media(%{activity: %{media: [%{id: _} = media]} = activity}) do
     activity_under_media(activity, media)
   end
 
@@ -2807,7 +2805,7 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
-  defp ensure_user_loaded!(type, creator_or_subject_id, []), do: :ok
+  defp ensure_user_loaded!(_type, _creator_or_subject_id, []), do: :ok
 
   defp ensure_user_loaded!(:creator = type, creator_or_subject_id, preload) do
     if :with_creator in preload and :with_subject not in preload,
@@ -3562,7 +3560,7 @@ defmodule Bonfire.Social.Activities do
   """
   def query_order(query, sort_by, sort_order, fallback_sort_field \\ :id, with_pins? \\ false)
 
-  def query_order(query, :popularity_score, sort_order, fallback_sort_field, _with_pins?) do
+  def query_order(query, :popularity_score, sort_order, _fallback_sort_field, _with_pins?) do
     # preload all three signals so arrange_opts sorter can read them, then pre-sort by combined score
     weights = popularity_weights()
     w_likes = weights[:likes]

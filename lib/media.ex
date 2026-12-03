@@ -12,7 +12,6 @@ defmodule Bonfire.Social.Media do
   import Ecto.Query
   import Bonfire.Common.Config, only: [repo: 0]
 
-  alias Bonfire.Social.MediaFeedLoader
   alias Bonfire.Files.Media
 
   @default_limit 5
@@ -165,8 +164,6 @@ defmodule Bonfire.Social.Media do
   Only calculates expensive engagement metrics when needed for sorting.
   """
   def build_media_aggregated_query(qualifying_activities_query, filters, opts) do
-    alias Bonfire.Files.Media
-
     sort_by = filters[:sort_by] || opts[:sort_by]
     sort_order = filters[:sort_order] || opts[:sort_order]
 
@@ -524,7 +521,7 @@ defmodule Bonfire.Social.Media do
 
   defp maybe_add_trending_score(query, false, _opts), do: query
 
-  defp maybe_add_trending_score(query, true, opts) do
+  defp maybe_add_trending_score(query, true, _opts) do
     # Get configurable weights for trending score
     # TODO: use Settings if we want user-configurable algorithms?
     weights = Bonfire.Social.Activities.popularity_weights()

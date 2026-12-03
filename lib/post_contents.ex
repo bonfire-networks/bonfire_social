@@ -467,7 +467,7 @@ defmodule Bonfire.Social.PostContents do
     Map.merge(attrs, map)
   end
 
-  def maybe_detect_languages(_attrs, fields \\ [:name, :summary, :html_body]) do
+  def maybe_detect_languages(_attrs, _fields \\ [:name, :summary, :html_body]) do
     # TODO
     # if module_enabled?(Elixir.Text.Language) do
     #   fields
@@ -856,7 +856,7 @@ defmodule Bonfire.Social.PostContents do
     end
   end
 
-  def ap_prepare_object_note(subject, verb, post, actor, mentions, context, reply_to) do
+  def ap_prepare_object_note(subject, _verb, post, actor, mentions, context, reply_to) do
     content_format = editor_output_content_type(subject)
     stored_body = e(post, :post_content, :html_body, nil)
     # relative links resolve against the post's page, the same target they have on our own pages
@@ -964,7 +964,7 @@ defmodule Bonfire.Social.PostContents do
     ap_receive_activity(creator, activity_data, post_data)
   end
 
-  def ap_receive_attrs_prepare(creator, activity_data, post_data, direct_recipients \\ []) do
+  def ap_receive_attrs_prepare(_creator, activity_data, post_data, direct_recipients \\ []) do
     tags =
       (List.wrap(activity_data["tag"]) ++
          List.wrap(post_data["tag"]))

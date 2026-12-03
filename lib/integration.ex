@@ -184,7 +184,7 @@ defmodule Bonfire.Social do
 
   defp maybe_federate_activity(
          subject,
-         %{edge: %Bonfire.Data.Edges.Edge{subject: edge_subject, object: _edge_object} = edge} =
+         %{edge: %Bonfire.Data.Edges.Edge{subject: edge_subject, object: _edge_object}} =
            parent_object,
          verb,
          object_override,

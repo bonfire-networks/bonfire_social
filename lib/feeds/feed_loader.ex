@@ -14,13 +14,9 @@ defmodule Bonfire.Social.FeedLoader do
   use Bonfire.Common.Config
   use Bonfire.Common.Settings
   alias Bonfire.Common.Cache
-  alias Bonfire.Common.DatesTimes
   alias Bonfire.Common.Enums
   alias Bonfire.Common.Types
-  alias Bonfire.Data.Social.Activity
   alias Bonfire.Data.Social.Message
-  alias Bonfire.Data.Social.Seen
-  alias Bonfire.Data.Edges.Edge
   alias Bonfire.Social
   alias Bonfire.Social.Activities
   alias Bonfire.Social.Feeds
@@ -28,7 +24,6 @@ defmodule Bonfire.Social.FeedLoader do
   alias Bonfire.Social.FeedFilters
   alias Bonfire.Social.Objects
   alias Bonfire.Social.Threads
-  alias Needle.Pointer
 
   # which verbs aggregate comes from the notification categories now (`aggregated_verb_ids/0`)
   # @like_verb_id "11KES1ND1CATEAM11DAPPR0VA1"
@@ -529,7 +524,9 @@ defmodule Bonfire.Social.FeedLoader do
 
   # a preset's filters can already be a `%FeedFilters{}`, which `FeedFilters.validate/1` takes as checked, so the caller's filters merged into it (eg. `sort_by: "like_count"` from a URL) would reach the query uncast. Cast them onto the preset instead. Keys the schema doesn't have (eg. `:by`, which `parameterize_filters/3` reads), `feed_name` (which `FeedFilters.changeset/2` handles apart) and values that fail to cast are merged as they are, as before
   defp merge_feed_filters(%FeedFilters{} = preset_filters, custom_filters, feed_filters) do
-    custom_filters = merge_feed_filters(custom_filters, feed_filters) || %{}
+    custom_filters =
+      merge_feed_filters(filters_as_params(custom_filters), filters_as_params(feed_filters)) ||
+        %{}
 
     changeset = FeedFilters.changeset(preset_filters, Map.drop(custom_filters, [:feed_name]))
 
@@ -543,6 +540,17 @@ defmodule Bonfire.Social.FeedLoader do
     )
     |> debug("m3")
   end
+
+  # `Ecto.Changeset.cast/4` takes no struct. Filters can be a `%FeedFilters{}`, also one with keys merged in that it doesn't have (eg. `:by`), which `Map.delete/2` handles where `Map.from_struct/1` would not; any other struct isn't filters
+  defp filters_as_params(%{__struct__: FeedFilters} = filters),
+    do: Map.delete(filters, :__struct__)
+
+  defp filters_as_params(%{__struct__: other}) do
+    warn(other, "Ignored a struct given as feed filters")
+    %{}
+  end
+
+  defp filters_as_params(filters), do: filters
 
   # TODO: optimise
   defp merge_feed_filters(preset_filters, custom_filters, feed_filters) do
@@ -765,7 +773,7 @@ defmodule Bonfire.Social.FeedLoader do
     query |> repo().many_maybe_paginated(opts[:paginate] || opts, opts)
   end
 
-  defp prepare_opts_for_pagination(query, filters, opts) do
+  defp prepare_opts_for_pagination(_query, filters, opts) do
     opts = to_options(opts)
     # read before the opts below are rebuilt from the pagination opts only
     per_media? = :per_media in List.wrap(opts[:preload])
@@ -1608,7 +1616,6 @@ defmodule Bonfire.Social.FeedLoader do
     opts = Keyword.merge(caller_opts, preset_opts)
 
     current_user = current_user(opts)
-    current_user_id = Enums.id(current_user)
 
     preload =
       case opts[:preload] do
@@ -1913,17 +1920,17 @@ defmodule Bonfire.Social.FeedLoader do
 
   def feed_contains?(feed_name, object, opts \\ [])
 
-  def feed_contains?({:error, e}, object, opts) do
+  def feed_contains?({:error, e}, _object, _opts) do
     err(e, "Feed returned an error")
     false
   end
 
-  def feed_contains?(%{edges: []}, object, opts) do
+  def feed_contains?(%{edges: []}, _object, _opts) do
     warner("empty feed")
     false
   end
 
-  def feed_contains?([], object, opts) do
+  def feed_contains?([], _object, _opts) do
     warner("empty list")
     false
   end
@@ -2202,8 +2209,8 @@ defmodule Bonfire.Social.FeedLoader do
       (filters[:dedup_by_like_or_boost] != false || show_objects_only_once?)
       |> debug("dedup_by_like_boost?")
 
-    # NOTE: Reply dedup remains in postprocessing for now
-    dedup_replies_by_parent? = filters[:dedup_replies_by_parent] == true
+    # NOTE: done somewhere else now?
+    # dedup_replies_by_parent? = filters[:dedup_replies_by_parent] == true
 
     # the verbs whose activities on one object collapse into one row naming everyone ("A, B and 1 other"), as the notification categories declare (`aggregate:`), so the feed groups what a row says it groups
     aggregated_verb_ids = aggregated_verb_ids()
@@ -2277,7 +2284,7 @@ defmodule Bonfire.Social.FeedLoader do
           # dedup_by_thread: keep only the most recent activity per thread
           [{first, idx}]
 
-        {{@reply_verb_id, _reply_to_or_thread_id}, [{first, idx} | rest] = items}
+        {{@reply_verb_id, _reply_to_or_thread_id}, [{first, idx} | rest]}
         when rest != [] ->
           [
             {Map.update(first, :activity, %{}, fn activity ->

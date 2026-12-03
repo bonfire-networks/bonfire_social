@@ -12,7 +12,6 @@ defmodule Bonfire.Social.Acts.Threaded do
   # alias Bonfire.Epics.Act
   alias Bonfire.Epics.Epic
 
-  alias Bonfire.Common.Utils
   alias Bonfire.Social.Threads
   alias Ecto.Changeset
   alias Needle.Changesets
@@ -156,7 +155,7 @@ defmodule Bonfire.Social.Acts.Threaded do
     end
   end
 
-  defp put_replied(changeset, thread_id, nil, thread_title) do
+  defp put_replied(changeset, thread_id, nil, _thread_title) do
     changeset
     |> Changesets.put_assoc(:replied, %{
       thread_id: thread_id,
@@ -164,7 +163,7 @@ defmodule Bonfire.Social.Acts.Threaded do
     })
   end
 
-  defp put_replied(changeset, thread_id, %{} = reply_to, thread_title) do
+  defp put_replied(changeset, thread_id, %{} = reply_to, _thread_title) do
     changeset
     # |> maybe_debug()
     |> Changesets.put_assoc(:replied, %{

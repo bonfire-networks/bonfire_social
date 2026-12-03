@@ -7,12 +7,10 @@ defmodule Bonfire.Social.Boosts do
 
   # alias Bonfire.Data.Identity.User
   alias Bonfire.Data.Social.Boost
-  alias Bonfire.Data.Social.Activity
   # alias Bonfire.Boundaries.Verbs
 
   alias Bonfire.Social.Activities
   alias Bonfire.Social.Edges
-  alias Bonfire.Social.Feeds
   # alias Bonfire.Social.FeedActivities
   alias Bonfire.Social
 

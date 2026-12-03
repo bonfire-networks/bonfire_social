@@ -12,7 +12,6 @@ defmodule Bonfire.Social.Acts.Sensitivity do
   # alias Bonfire.Epics.Act
   alias Bonfire.Epics.Epic
 
-  alias Bonfire.Common.Utils
   alias Bonfire.Social.Objects
   alias Ecto.Changeset
   # alias Needle.Changesets

@@ -9,7 +9,6 @@ defmodule Bonfire.Social.Acts.Language do
 
   alias Bonfire.Epics
   alias Bonfire.Epics.Epic
-  alias Bonfire.Common.Utils
   alias Bonfire.Social.Objects
   alias Ecto.Changeset
   import Epics

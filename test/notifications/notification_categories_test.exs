@@ -39,21 +39,20 @@ defmodule Bonfire.Social.NotificationCategoriesTest do
   end
 
   test "a category covers the experiences it declares, else the one its key names" do
-    # what `Activities.experienced_as/2` answers, which is not what a query can select: a reply and a response are one thing to be told about, and so are a like and a reaction
-    assert Notifications.experiences_for(:extra_replies) == [:reply, :respond, :annotate]
-    assert Notifications.experiences_for(:react) == [:like, :react]
+    declare!(
+      extra_replies: %{experiences: [:reply, :respond]},
+      boost: %{name_pluralized: "Boosts"},
+      latest: %{experiences: []}
+    )
+
+    # what `Activities.experienced_as/2` answers, which is not what a query can select: a reply and a response are one thing to be told about
+    assert Notifications.experiences_for(:extra_replies) == [:reply, :respond]
+
+    # declares none, so it covers the one its key names, and so does a key no category declares
     assert Notifications.experiences_for(:boost) == [:boost]
+    assert Notifications.experiences_for(:like) == [:like]
 
-    # claims a reply with nothing the reader wrote above it, which reached them by following that discussion, a join, which has its own wording, and the answers to an event, each worded apart; anything else lands here by claiming nothing
-    assert Notifications.experiences_for(:other) == [
-             :thread_reply,
-             :join,
-             :rsvp_going,
-             :rsvp_interested,
-             :rsvp_not_going
-           ]
-
-    # and Latest claims nothing, so nothing resolves to it by experience
+    # an empty list claims nothing, so nothing resolves to it by experience
     assert Notifications.experiences_for(:latest) == []
   end
 

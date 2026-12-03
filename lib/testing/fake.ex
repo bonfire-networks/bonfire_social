@@ -81,7 +81,7 @@ defmodule Bonfire.Social.Fake do
 
     case preset do
       :my ->
-        {:ok, %Bonfire.Data.Social.Follow{} = follow} =
+        {:ok, %Bonfire.Data.Social.Follow{}} =
           follows.follow(user, other_user)
 
         #  {:ok, %Bonfire.Data.Social.Follow{} = follow} =
@@ -187,7 +187,7 @@ defmodule Bonfire.Social.Fake do
             }
           })
 
-        {:ok, bookmark} = Bonfire.Social.Bookmarks.bookmark(user, post)
+        {:ok, _bookmark} = Bonfire.Social.Bookmarks.bookmark(user, post)
 
         {post, nil}
 
@@ -428,7 +428,7 @@ defmodule Bonfire.Social.Fake do
 
       :polls ->
         {:ok, question} =
-          Bonfire.Poll.Fake.fake_question_with_choices(
+          Common.Extend.maybe_module(Bonfire.Poll.Fake).fake_question_with_choices(
             %{post_content: %{name: "test poll #{i}", html_body: "vote on this poll"}},
             nil,
             current_user: other_user,
@@ -483,10 +483,10 @@ defmodule Bonfire.Social.Fake do
          post_type \\ :image_post
        ) do
     # first create a Media as object
-    {media_standalone, activity} = create_test_content(standalone_type, user, other_user, i)
+    create_test_content(standalone_type, user, other_user, i)
 
     # also create a media to attach to a post
-    {media_attachment, post} = create_test_content(post_type, user, other_user, i)
+    create_test_content(post_type, user, other_user, i)
 
     # {media_standalone, post} # FIXME: standalone media should also appear in feed
   end
@@ -497,7 +497,7 @@ defmodule Bonfire.Social.Fake do
     media =
       case media_or_type do
         %{} -> media_or_type
-        type -> upload_media(media_or_type, user, "Post Media #{label}")
+        _type -> upload_media(media_or_type, user, "Post Media #{label}")
       end
 
     posts_fake.fake_post!(user, "public", %{
@@ -507,8 +507,10 @@ defmodule Bonfire.Social.Fake do
   end
 
   def publish_media(user, media) do
+    media_module = Common.Extend.maybe_module(Bonfire.Files.Media)
+
     {:ok, activity} =
-      Bonfire.Files.Media.publish(
+      media_module.publish(
         user,
         media,
         boundary: "public"
@@ -520,11 +522,14 @@ defmodule Bonfire.Social.Fake do
   def upload_media(type, user, label \\ nil)
 
   def upload_media(:images, user, label) do
+    files = Common.Extend.maybe_module(Bonfire.Files)
+    simulation = Common.Extend.maybe_module(Bonfire.Files.Simulation)
+
     {:ok, media} =
-      Bonfire.Files.upload(
+      files.upload(
         Bonfire.Files.ImageUploader,
         user,
-        Bonfire.Files.Simulation.icon_file(),
+        simulation.icon_file(),
         %{
           metadata: %{label: label || "Image Media"}
         }
@@ -534,11 +539,14 @@ defmodule Bonfire.Social.Fake do
   end
 
   def upload_media(:videos, user, label) do
+    files = Common.Extend.maybe_module(Bonfire.Files)
+    simulation = Common.Extend.maybe_module(Bonfire.Files.Simulation)
+
     {:ok, media} =
-      Bonfire.Files.upload(
+      files.upload(
         Bonfire.Files.VideoUploader,
         user,
-        Bonfire.Files.Simulation.video_file(),
+        simulation.video_file(),
         %{
           metadata: %{label: label || "Video Media"}
         }
@@ -548,11 +556,14 @@ defmodule Bonfire.Social.Fake do
   end
 
   def upload_media(:audio, user, label) do
+    files = Common.Extend.maybe_module(Bonfire.Files)
+    simulation = Common.Extend.maybe_module(Bonfire.Files.Simulation)
+
     {:ok, media} =
-      Bonfire.Files.upload(
+      files.upload(
         Bonfire.Files.DocumentUploader,
         user,
-        Bonfire.Files.Simulation.audio_file(),
+        simulation.audio_file(),
         %{
           metadata: %{label: label || "Audio Media"}
         }

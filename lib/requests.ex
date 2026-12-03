@@ -514,7 +514,7 @@ defmodule Bonfire.Social.Requests do
           {:ok, request}
         end
 
-      e ->
+      _e ->
         case Edges.get(type, requester, object, skip_boundary_check: true) do
           {:ok, object} ->
             debug("request was already approved")
@@ -599,7 +599,7 @@ defmodule Bonfire.Social.Requests do
            ActivityPub.Object.get_cached(pointer: request_id) |> debug("ap_object to accept") do
       ap_publish_activity(subject, {:accept_to, accept_to}, ap_object)
     else
-      e ->
+      _e ->
         warn(
           request,
           "Could not find AP object for this request to accept, assuming it's local-only"

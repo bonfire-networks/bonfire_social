@@ -6,7 +6,6 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     use Absinthe.Schema.Notation
     use Absinthe.Relay.Schema.Notation, :modern
     use Bonfire.Common.Utils
-    import Bonfire.Social
     import Untangle
 
     alias Absinthe.Resolution.Helpers
@@ -1887,12 +1886,14 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     # Every requested upload must exist and belong to the posting user.
     defp fetch_owned_media(ids, user) do
       user_id = Bonfire.Common.Enums.id(user)
+      media_module = Bonfire.Common.Extend.maybe_module(Bonfire.Files.Media)
 
       ids
       |> List.wrap()
       |> Enum.reduce_while({:ok, []}, fn id, {:ok, acc} ->
         with true <- Bonfire.Common.Types.is_uid?(id),
-             {:ok, loaded_media} <- Bonfire.Files.Media.one(id: id),
+             true <- !is_nil(media_module),
+             {:ok, loaded_media} <- media_module.one(id: id),
              true <- Bonfire.Common.Enums.id(Map.get(loaded_media, :creator_id)) == user_id do
           {:cont, {:ok, [loaded_media | acc]}}
         else

@@ -238,12 +238,12 @@ defmodule Bonfire.Social.Edges do
       iex> changeset(MySchema, %User{id: 1}, :like, %Post{id: 2}, [])
       %Ecto.Changeset{}
   """
-  def changeset({main_schema, existing_struct}, subject, verb, object, options)
+  def changeset({main_schema, existing_struct}, subject, _verb, object, options)
       when is_struct(main_schema) or is_struct(existing_struct) do
     changeset_base({main_schema, existing_struct}, subject, object, options)
   end
 
-  def changeset(main_schema, subject, verb, object, options) when is_struct(main_schema) do
+  def changeset(main_schema, subject, _verb, object, options) when is_struct(main_schema) do
     changeset_base(main_schema, subject, object, options)
   end
 

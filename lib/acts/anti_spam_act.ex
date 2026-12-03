@@ -10,11 +10,8 @@ defmodule Bonfire.Social.Acts.AntiSpam do
   # alias Bonfire.Data.Social.Sensitive
   alias Bonfire.Epics
   # alias Bonfire.Epics.Act
-  alias Bonfire.Epics.Epic
 
   use Bonfire.Common.Utils
-  alias Bonfire.Social.Objects
-  alias Ecto.Changeset
   # alias Needle.Changesets
   import Epics
   import Untangle
@@ -95,7 +92,7 @@ defmodule Bonfire.Social.Acts.AntiSpam do
       all_text_content(attrs, changeset)
       |> Bonfire.Common.AntiSpam.service().check_comment(
         # TODO based on Threads
-        is_reply = false,
+        false,
         # TODO include socket __context__
         context
       )

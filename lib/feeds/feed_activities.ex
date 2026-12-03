@@ -13,19 +13,14 @@ defmodule Bonfire.Social.FeedActivities do
   use Bonfire.Common.Repo
   import Ecto.Query
   # alias Bonfire.Boundaries
-  alias Bonfire.Boundaries.Circles
   alias Bonfire.Data.Social.Activity
   alias Bonfire.Data.Social.FeedPublish
-  alias Bonfire.Data.Social.Message
   alias Bonfire.Data.Social.Seen
-  alias Bonfire.Social
   alias Bonfire.Data.Edges.Edge
   alias Bonfire.Social.Activities
   alias Bonfire.Social.FeedLoader
   alias Bonfire.Social.Feeds
-  alias Bonfire.Social.Objects
 
-  alias Needle.Pointer
   alias Needle.Changesets
 
   @behaviour Bonfire.Common.QueryModule

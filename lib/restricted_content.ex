@@ -22,10 +22,12 @@ defmodule Bonfire.Social.RestrictedContent do
 
   # of its media, only the one flagged as its primary image (a cover), whatever its type
   defp primary_image(activity, object) do
-    (e(activity, :files, nil) || e(object, :files, nil) || e(activity, :media, nil) ||
-       e(object, :media, nil))
-    |> Bonfire.Files.split_primary_image()
-    |> elem(0)
+    if files = maybe_module(Bonfire.Files) do
+      (e(activity, :files, nil) || e(object, :files, nil) || e(activity, :media, nil) ||
+         e(object, :media, nil))
+      |> files.split_primary_image()
+      |> elem(0)
+    end
   end
 
   @doc """

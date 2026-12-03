@@ -156,6 +156,20 @@ defmodule Bonfire.Social.APActivitiesNestedObjectsTest do
       assert first && second
     end
 
+    test "loads the nested objects of every activity it is given, not only the last one", %{
+      host: host,
+      place: place
+    } do
+      first = stored_json(host, %{"location" => place.("a")})
+      second = stored_json(host, %{"location" => place.("b")})
+
+      assert [%{json: first_json}, %{json: second_json}] =
+               APActivities.preload_nested_objects([%{json: first}, %{json: second}])
+
+      assert first_json["location"]["nested_object"]
+      assert second_json["location"]["nested_object"]
+    end
+
     test "loads a nested actor", %{host: host, app: app} do
       json = stored_json(host, %{"generator" => app})
 

@@ -27,17 +27,13 @@ defmodule Bonfire.Social.Objects do
   alias Bonfire.Data.Social.PostContent
 
   alias Bonfire.Boundaries.Acls
-  alias Bonfire.Boundaries.Verbs
   alias Bonfire.Social.Activities
-  alias Bonfire.Social.FeedActivities
   alias Bonfire.Social.FeedLoader
   alias Bonfire.Social.Tags
   alias Bonfire.Social.Threads
 
   alias Needle.Changesets
   alias Needle.Pointer
-
-  alias Bonfire.Epics.Epic
 
   @behaviour Bonfire.Federate.ActivityPub.FederationModules
   def federation_module,
@@ -498,8 +494,6 @@ defmodule Bonfire.Social.Objects do
 
   def maybe_filter(query, {:preferred_language, locales}, _opts)
       when is_list(locales) or is_atom(locales) do
-    import Cldr.Trans.QueryBuilder
-
     locales = List.wrap(locales)
 
     query

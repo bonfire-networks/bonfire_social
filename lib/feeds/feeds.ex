@@ -17,7 +17,6 @@ defmodule Bonfire.Social.Feeds do
   alias Bonfire.Social.Graph.Follows
   alias Bonfire.Social.Objects
   alias Bonfire.Me.Characters
-  alias Bonfire.Boundaries
 
   @global_feeds %{
     "public" => [:guest, :local],
@@ -50,7 +49,7 @@ defmodule Bonfire.Social.Feeds do
   Leaves out of `query` what came from another instance, per `widget_origin_local?/0`, for a content widget whose query is not a feed: each `{binding, field}` is an id (eg. the object, its creator) that must not be a remote one, ie. have no `Peered` row.
   """
   def maybe_widget_local_only(query, refs) do
-    import Ecto.Query, only: [from: 2, where: 3, subquery: 1]
+    import Ecto.Query, only: [from: 2, where: 3]
 
     if widget_origin_local?() do
       remote_ids = from(p in Bonfire.Data.ActivityPub.Peered, select: p.id)
@@ -216,10 +215,10 @@ defmodule Bonfire.Social.Feeds do
     case preset do
       # NOTE: the order of these matters
 
-      %{instance_permission_required: verbs} = feed_def ->
+      %{instance_permission_required: verbs} ->
         Bonfire.Boundaries.can?(current_user(opts), verbs, :instance) || {:error, :not_permitted}
 
-      %{current_user_required: true} = feed_def ->
+      %{current_user_required: true} ->
         if !current_user(opts), do: {:error, :unauthorized}, else: true
 
       _ ->

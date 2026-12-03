@@ -13,7 +13,6 @@ defmodule Bonfire.Social.Seen do
   Seen is implemented on top of the `Bonfire.Data.Edges.Edge` schema (see `Bonfire.Social.Edges` for shared functions).
   """
 
-  alias Bonfire.Data.Identity.User
   alias Bonfire.Data.Social.Seen
   # alias Bonfire.Data.Social.SeenCount
   # alias Bonfire.Boundaries.Verbs
