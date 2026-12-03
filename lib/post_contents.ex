@@ -381,7 +381,7 @@ defmodule Bonfire.Social.PostContents do
         name: prepare_text(name, creator, opts),
         summary: prepare_text(summary, creator, opts),
         # languages: maybe_detect_languages(attrs),
-        mentions: Map.values(mentions) || [],
+        mentions: Map.values(mentions),
         hashtags: Map.values(hashtags) || [],
         urls: urls || []
       })

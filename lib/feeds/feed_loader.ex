@@ -2681,8 +2681,6 @@ defmodule Bonfire.Social.FeedLoader do
     end)
   end
 
-  def replace_parameters(value, _filters, _params), do: value
-
   def preloads_from_filters_rules do
     # Default Rules, TODO: move to config
     Config.get([__MODULE__, :preload_rules], %{},

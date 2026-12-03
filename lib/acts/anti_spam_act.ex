@@ -75,7 +75,7 @@ defmodule Bonfire.Social.Acts.AntiSpam do
           end
         else
           check!(object, attrs, epic.assigns[:options][:context] || epic.assigns[:options])
-        end || epic
+        end
 
         epic
     end
