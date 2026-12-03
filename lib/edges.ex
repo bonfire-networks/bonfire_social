@@ -55,7 +55,17 @@ defmodule Bonfire.Social.Edges do
   def insert(schema, subject, verb, object, options) do
     changeset(schema, subject, verb, object, options)
     |> insert(subject, object)
+    |> preload_activity_subject(options[:activity_subject])
   end
+
+  # the activity's subject is the one named, not the edge's, which is what the insert preloaded
+  defp preload_activity_subject(
+         {:ok, %{activity: %Bonfire.Data.Social.Activity{} = activity} = inserted},
+         %{} = activity_subject
+       ),
+       do: {:ok, %{inserted | activity: %{activity | subject: activity_subject}}}
+
+  defp preload_activity_subject(result, _activity_subject), do: result
 
   @doc """
   Inserts a changeset with optional subject and object.
@@ -80,6 +90,7 @@ defmodule Bonfire.Social.Edges do
 
   Options (all others go on to `insert/5`):
   - `:boundary` - the preset the edge is created with
+  - `:activity_subject` - who the activity is by, when that is not the edge's subject (default: the edge's subject)
   - `:to_feeds` - feeds to publish to, besides the creator's notification (default none)
   - `:object_creator` - the object's creator, if the caller has it already (default: loaded from the object)
   - `:notify_creator` - whether to notify the object's creator (default true)
@@ -271,7 +282,11 @@ defmodule Bonfire.Social.Edges do
   def changeset_extra(schema, subject, verb, object, options) do
     changeset_base(schema, subject, object, options)
     |> Acls.cast(subject, options)
-    |> Activities.put_assoc(verb, subject || current_user(options), object)
+    |> Activities.put_assoc(
+      verb,
+      options[:activity_subject] || subject || current_user(options),
+      object
+    )
     |> FeedActivities.put_feed_publishes(Keyword.get(options, :to_feeds, []))
   end
 

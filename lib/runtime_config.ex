@@ -258,13 +258,21 @@ defmodule Bonfire.Social.RuntimeConfig do
           # a reply with nothing the reader wrote above it, which reached them because they follow that discussion (`experienced_as/3` knows it where the fan-out says so): the same line the Replies chip's `reply_to_creators` draws
           # and a join, which is "You are now a member of" to the one who joined (their request, granted) and "joined" to anyone else
           # and an answer to an event, which is a join too (its verb) that its edge tells apart (`edge_experiences`)
-          experiences: [:thread_reply, :join, :rsvp_going, :rsvp_interested, :rsvp_not_going],
+          experiences: [
+            :thread_reply,
+            :join,
+            :rsvp_going,
+            :rsvp_interested,
+            :rsvp_not_going,
+            :rsvp_invited
+          ],
           phrases: %{
             thread_reply: l("replied in a discussion you follow"),
             join: %{for_subject: l("You are now a member of"), other: l("joined")},
             rsvp_going: l("is going to"),
             rsvp_interested: l("is interested in"),
-            rsvp_not_going: l("can't go to")
+            rsvp_not_going: l("can't go to"),
+            rsvp_invited: l("invited you to")
           },
           catch_all: true,
           # what a Mastodon client's list selects this by: a new post from someone the reader asked to hear from is Mastodon's `status`. Without it the Mastodon list never queries this category, so a bell post never reaches a client
