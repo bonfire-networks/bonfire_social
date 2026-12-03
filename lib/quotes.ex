@@ -109,8 +109,8 @@ defmodule Bonfire.Social.Quotes do
   def process_quotes(user, quoted_objects, opts) when is_list(quoted_objects) do
     results = Enum.map(quoted_objects, &process_quote(user, &1, opts))
 
-    approved = Enum.filter_map(results, &match?({:auto_approve, _}, &1), &elem(&1, 1))
-    pending = Enum.filter_map(results, &match?({:request_needed, _}, &1), &elem(&1, 1))
+    approved = for {:auto_approve, _} = result <- results, do: elem(result, 1)
+    pending = for {:request_needed, _} = result <- results, do: elem(result, 1)
 
     {approved, pending}
   end
@@ -275,7 +275,12 @@ defmodule Bonfire.Social.Quotes do
       # FEP-044f: determine the QuoteAuthorization URL
       quoted_object_ap_id =
         opts[:quoted_object_ap_id] ||
-          Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(quoted_object)
+          maybe_apply(
+            Bonfire.Federate.ActivityPub.AdapterUtils,
+            :federated_object_id,
+            [quoted_object],
+            fallback_return: nil
+          )
 
       quote_authorization_url =
         case accept_result do
@@ -336,7 +341,14 @@ defmodule Bonfire.Social.Quotes do
   defp create_quote_authorization(quoted_object_creator, quote_post, quoted_object_ap_id) do
     # preload `:peered` at source so `canonical_url(quote_post)` can classify locality without tripping the guard
     quote_post = repo().maybe_preload(quote_post, [created: [:peered]], prune: true)
-    quote_post_ap_id = Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(quote_post)
+
+    quote_post_ap_id =
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :federated_object_id,
+        [quote_post],
+        fallback_return: nil
+      )
 
     with {:ok, actor} <- ActivityPub.Actor.get_cached(pointer: quoted_object_creator),
          {:ok, %{data: %{"id" => id}}} <-
@@ -419,6 +431,8 @@ defmodule Bonfire.Social.Quotes do
   the quote author's server uses the URL received from the Accept's `result`.
   """
   def ap_quote_fields(actor, post) do
+    adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils)
+
     quoted_objects =
       Bonfire.Social.Tags.list_tags_quote(post)
       # preload each quoted object's locality assocs at SOURCE so the `canonical_url`/`is_local?` calls
@@ -439,8 +453,7 @@ defmodule Bonfire.Social.Quotes do
 
     case quoted_objects do
       [first_quote | _] ->
-        quoted_object_ap_id =
-          Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(first_quote)
+        quoted_object_ap_id = adapter_utils && adapter_utils.federated_object_id(first_quote)
 
         auth =
           case stored do
@@ -452,8 +465,7 @@ defmodule Bonfire.Social.Quotes do
               # Fall back to creating/finding QuoteAuthorization locally
               # only when we're the quoted author's server
               if Bonfire.Social.is_local?(first_quote) do
-                quote_post_ap_id =
-                  Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(post)
+                quote_post_ap_id = adapter_utils && adapter_utils.federated_object_id(post)
 
                 case ActivityPub.quote_authorization(
                        actor,
@@ -468,9 +480,7 @@ defmodule Bonfire.Social.Quotes do
 
         quote_tags =
           Enum.map(quoted_objects, fn quoted_object ->
-            quote_link_tag(
-              Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(quoted_object)
-            )
+            quote_link_tag(adapter_utils && adapter_utils.federated_object_id(quoted_object))
           end)
 
         {%{"quote" => quoted_object_ap_id, "quoteAuthorization" => auth}, quote_tags}
@@ -498,7 +508,12 @@ defmodule Bonfire.Social.Quotes do
       {quotes, links} ->
         case tag["rel"] do
           "https://misskey-hub.net/ns#_misskey_quote" ->
-            case Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_and_create_by_uri(url) do
+            case maybe_apply(
+                   Bonfire.Federate.ActivityPub.AdapterUtils,
+                   :get_or_fetch_and_create_by_uri,
+                   [url],
+                   fallback_return: {:error, :not_found}
+                 ) do
               {:ok, quoted_object} ->
                 debug(quoted_object, "fetched quoted object for link tag")
                 {[quoted_object | quotes], links}
@@ -939,7 +954,12 @@ defmodule Bonfire.Social.Quotes do
 
     # Extract request details and create local request
     with {:ok, requester} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(actor),
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :get_or_fetch_character_by_ap_id,
+             [actor],
+             fallback_return: {:error, :not_found}
+           ),
          %{} = quoted_object <-
            quoted_object
            |> repo().maybe_preload(pointer: [:created])
@@ -958,7 +978,12 @@ defmodule Bonfire.Social.Quotes do
            |> info("checked_quote_permission") do
         {:auto_approve, quoted_object} ->
           with {:ok, quote_post} <-
-                 Bonfire.Federate.ActivityPub.AdapterUtils.return_pointable(data["instrument"])
+                 maybe_apply(
+                   Bonfire.Federate.ActivityPub.AdapterUtils,
+                   :return_pointable,
+                   [data["instrument"]],
+                   fallback_return: {:error, :not_found}
+                 )
                  |> info("prepared quote post"),
                %{} = quoted_post <- e(quoted_object, :pointer, nil),
                {:ok, request} <-
@@ -979,7 +1004,12 @@ defmodule Bonfire.Social.Quotes do
 
         {:request_needed, quoted_object} ->
           with {:ok, quote_post} <-
-                 Bonfire.Federate.ActivityPub.AdapterUtils.return_pointable(data["instrument"])
+                 maybe_apply(
+                   Bonfire.Federate.ActivityPub.AdapterUtils,
+                   :return_pointable,
+                   [data["instrument"]],
+                   fallback_return: {:error, :not_found}
+                 )
                  |> info("prepared quote post") do
             # Save request in our system for manual approval
             info("WIP: send notification of request to user")

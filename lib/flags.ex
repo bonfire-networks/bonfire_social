@@ -907,6 +907,14 @@ defmodule Bonfire.Social.Flags do
     end
   end
 
+  def ap_receive_activity(
+        _creator,
+        activity,
+        _object
+      ) do
+    error(activity, "Did not recognise flag activity")
+  end
+
   # a report names posts and the account, which are cached as objects and actors respectively
   defp flagged_pointer_ids(flagged) do
     ap_id = ActivityPub.Object.get_ap_id(flagged)
@@ -921,13 +929,5 @@ defmodule Bonfire.Social.Flags do
           _ -> []
         end
     end
-  end
-
-  def ap_receive_activity(
-        _creator,
-        activity,
-        _object
-      ) do
-    error(activity, "Did not recognise flag activity")
   end
 end

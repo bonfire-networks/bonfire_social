@@ -1099,26 +1099,34 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
         arg(:username, :string)
         arg(:id, non_null(:string))
 
-        resolve(&Bonfire.Social.Graph.API.GraphQL.follow/2)
+        resolve(fn args, info ->
+          maybe_apply(Bonfire.Social.Graph.API.GraphQL, :follow, [args, info])
+        end)
       end
 
       field :unfollow, :boolean do
         arg(:username, :string)
         arg(:id, non_null(:string))
 
-        resolve(&Bonfire.Social.Graph.API.GraphQL.unfollow/2)
+        resolve(fn args, info ->
+          maybe_apply(Bonfire.Social.Graph.API.GraphQL, :unfollow, [args, info])
+        end)
       end
 
       field :accept_follow_request, :boolean do
         arg(:id, non_null(:id))
 
-        resolve(&Bonfire.Social.Graph.API.GraphQL.accept_follow_request/2)
+        resolve(fn args, info ->
+          maybe_apply(Bonfire.Social.Graph.API.GraphQL, :accept_follow_request, [args, info])
+        end)
       end
 
       field :reject_follow_request, :boolean do
         arg(:id, non_null(:id))
 
-        resolve(&Bonfire.Social.Graph.API.GraphQL.reject_follow_request/2)
+        resolve(fn args, info ->
+          maybe_apply(Bonfire.Social.Graph.API.GraphQL, :reject_follow_request, [args, info])
+        end)
       end
 
       field :boost, :activity do
@@ -1205,15 +1213,21 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
       {pagination_args, filters} =
         Pagination.pagination_args_filter(args)
 
-      Bonfire.Posts.list_paginated(filters,
-        current_user: GraphQL.current_user(info),
-        pagination: pagination_args
-      )
-      |> Pagination.connection_paginate(pagination_args)
+      if posts = maybe_module(Bonfire.Posts) do
+        posts.list_paginated(filters,
+          current_user: GraphQL.current_user(info),
+          pagination: pagination_args
+        )
+        |> Pagination.connection_paginate(pagination_args)
+      else
+        {:error, :not_found}
+      end
     end
 
     def get_post(_parent, %{filter: %{id: id}} = _args, info) do
-      Bonfire.Posts.read(id, GraphQL.current_user(info))
+      maybe_apply(Bonfire.Posts, :read, [id, GraphQL.current_user(info)],
+        fallback_return: {:error, :not_found}
+      )
     end
 
     def get_activity(_parent, %{filter: %{activity_id: id}} = _args, info) do
@@ -1849,7 +1863,10 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
                |> maybe_put(:context_id, args[:context_id])
                |> maybe_put(:quotes, if(args[:quote_id], do: [args[:quote_id]])),
              # through `Nomad`, so a client signed in with an account from elsewhere acts through their server (a local user's post is `publish/1`, as before)
-             {:ok, post} <- Bonfire.Posts.nomad(:publish, opts) do
+             {:ok, post} <-
+               maybe_apply(Bonfire.Posts, :nomad, [:publish, opts],
+                 fallback_return: {:error, :not_found}
+               ) do
           # the published post has no Dataloader batch behind it, and `canonical_uri` classifies its locality from `created.peered`
           post = Bonfire.Common.Repo.maybe_preload(post, activity: [created: :peered])
 
@@ -1893,7 +1910,9 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
            {:ok, post} <- Bonfire.Common.Needles.get(post_id, current_user: user) do
         post =
           if content = args[:post_content] do
-            case Bonfire.Posts.update(post, %{post_content: content}) do
+            case maybe_apply(Bonfire.Posts, :update, [post, %{post_content: content}],
+                   fallback_return: {:error, :not_found}
+                 ) do
               {:ok, updated} ->
                 updated
 

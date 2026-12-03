@@ -616,7 +616,12 @@ defmodule Bonfire.Social.Requests do
         %{edge: %{table_id: "70110WTHE1EADER1EADER1EADE"}} = request
       ) do
     # info(request)
-    Bonfire.Social.Graph.Follows.ap_publish_activity(subject, verb, request)
+    maybe_apply(
+      Bonfire.Social.Graph.Follows,
+      :ap_publish_activity,
+      [subject, verb, request],
+      fallback_return: {:ignore, "Follows are not available, so nothing to federate"}
+    )
   end
 
   # publish a quote request

@@ -479,9 +479,11 @@ defmodule Bonfire.Social.Likes do
     debug(object, "Like object")
 
     with {:ok, pointable} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.return_pointable(object,
-             current_user: liker,
-             verbs: [:like]
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :return_pointable,
+             [object, [current_user: liker, verbs: [:like]]],
+             fallback_return: {:error, :not_found}
            )
            |> debug("returned pointable"),
          {:ok, _} = done <- like(liker, pointable, local: false) do
@@ -496,9 +498,11 @@ defmodule Bonfire.Social.Likes do
         object
       )
       when is_binary(emoji) do
-    Bonfire.Federate.ActivityPub.AdapterUtils.return_pointable(object,
-      current_user: liker,
-      verbs: [:like]
+    maybe_apply(
+      Bonfire.Federate.ActivityPub.AdapterUtils,
+      :return_pointable,
+      [object, [current_user: liker, verbs: [:like]]],
+      fallback_return: {:error, :not_found}
     )
     ~> like(liker, ...,
       local: false,
@@ -514,9 +518,11 @@ defmodule Bonfire.Social.Likes do
     with {:ok, object} <-
            ActivityPub.Object.get_cached(ap_id: liked_object),
          {:ok, pointable} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.return_pointable(object,
-             current_user: liker,
-             verbs: [:like]
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :return_pointable,
+             [object, [current_user: liker, verbs: [:like]]],
+             fallback_return: {:error, :not_found}
            ),
          # the `Undo` being applied IS the federated one (from another server, or posted by a local actor through C2S), so applying it sends nothing more as the liker, though a group we host still passes it on (`Incoming`)
          {:ok, _} = done <-

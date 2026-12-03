@@ -2413,11 +2413,11 @@ defmodule Bonfire.Social.Activities do
     {:ok, activity_under_object(object)}
   end
 
+  def activity_under_object(nil), do: nil
+
   def activity_under_object(%Activity{} = activity, %{} = object) do
     Map.put(object, :activity, activity)
   end
-
-  def activity_under_object(nil), do: nil
 
   @doc """
   Processes and structures activity data within a media.
@@ -2566,57 +2566,6 @@ defmodule Bonfire.Social.Activities do
     |> Enum.map(&prepare_subject_and_creator(&1, opts))
   end
 
-  defp batch_preload_media_creators(edges, opts) do
-    medias =
-      edges
-      |> Enum.map(&media_needing_creator/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq_by(& &1.id)
-
-    case medias do
-      [] ->
-        edges
-
-      medias ->
-        # include the creator's `character.peered` (in this one batched query, no N+1) so
-        # locality classification has it loaded — must match the per-activity clause below,
-        # otherwise its guard skips and the feed render hits an unloaded-`:peered` raise
-        by_id =
-          repo().maybe_preload(medias, [creator: [profile: [:icon], character: [:peered]]], opts)
-          |> Map.new(fn m -> {m.id, m} end)
-
-        Enum.map(edges, &put_preloaded_media(&1, by_id))
-    end
-  end
-
-  defp media_needing_creator(edge) do
-    media = e(edge, :activity, :object, nil) || e(edge, :object, nil)
-
-    if is_struct(media, Bonfire.Files.Media) and
-         not match?(%{creator: %{profile: %{id: _}}}, media),
-       do: media
-  end
-
-  defp put_preloaded_media(edge, by_id) do
-    media = e(edge, :activity, :object, nil) || e(edge, :object, nil)
-
-    with true <- is_struct(media, Bonfire.Files.Media),
-         %{} = loaded <- Map.get(by_id, media.id) do
-      cond do
-        match?(%{activity: %Bonfire.Data.Social.Activity{}}, edge) ->
-          %{edge | activity: %{edge.activity | object: loaded}}
-
-        match?(%Bonfire.Data.Social.Activity{}, edge) ->
-          %{edge | object: loaded}
-
-        true ->
-          edge
-      end
-    else
-      _ -> edge
-    end
-  end
-
   def prepare_subject_and_creator(
         %{activity: %Bonfire.Data.Social.Activity{} = activity} = e,
         opts
@@ -2690,6 +2639,57 @@ defmodule Bonfire.Social.Activities do
     # TODO media feeds land %Bonfire.Files.Media{} rows here on EVERY item, add a proper Media clause instead of falling through. 
     warn(object, "unrecognised object format, skipping subject and creator preload")
     object
+  end
+
+  defp batch_preload_media_creators(edges, opts) do
+    medias =
+      edges
+      |> Enum.map(&media_needing_creator/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq_by(& &1.id)
+
+    case medias do
+      [] ->
+        edges
+
+      medias ->
+        # include the creator's `character.peered` (in this one batched query, no N+1) so
+        # locality classification has it loaded — must match the per-activity clause below,
+        # otherwise its guard skips and the feed render hits an unloaded-`:peered` raise
+        by_id =
+          repo().maybe_preload(medias, [creator: [profile: [:icon], character: [:peered]]], opts)
+          |> Map.new(fn m -> {m.id, m} end)
+
+        Enum.map(edges, &put_preloaded_media(&1, by_id))
+    end
+  end
+
+  defp media_needing_creator(edge) do
+    media = e(edge, :activity, :object, nil) || e(edge, :object, nil)
+
+    if is_struct(media, Bonfire.Files.Media) and
+         not match?(%{creator: %{profile: %{id: _}}}, media),
+       do: media
+  end
+
+  defp put_preloaded_media(edge, by_id) do
+    media = e(edge, :activity, :object, nil) || e(edge, :object, nil)
+
+    with true <- is_struct(media, Bonfire.Files.Media),
+         %{} = loaded <- Map.get(by_id, media.id) do
+      cond do
+        match?(%{activity: %Bonfire.Data.Social.Activity{}}, edge) ->
+          %{edge | activity: %{edge.activity | object: loaded}}
+
+        match?(%Bonfire.Data.Social.Activity{}, edge) ->
+          %{edge | object: loaded}
+
+        true ->
+          edge
+      end
+    else
+      _ -> edge
+    end
   end
 
   # NOTE: only for testing purposes, should be able to remove once preloads are all working
@@ -3538,6 +3538,15 @@ defmodule Bonfire.Social.Activities do
   defp sanitise_verb_name("Editted"), do: "Edited"
   defp sanitise_verb_name(verb), do: verb
 
+  def popularity_weights do
+    Bonfire.Common.Config.get([:bonfire_social, :popularity_weights],
+      likes: 1,
+      boosts: 2,
+      replies: 3,
+      shares: 4
+    )
+  end
+
   @doc """
   Counts the total number of activities.
   """
@@ -3552,15 +3561,6 @@ defmodule Bonfire.Social.Activities do
       # returns the query ordered by number of replies in ascending order
   """
   def query_order(query, sort_by, sort_order, fallback_sort_field \\ :id, with_pins? \\ false)
-
-  def popularity_weights do
-    Bonfire.Common.Config.get([:bonfire_social, :popularity_weights],
-      likes: 1,
-      boosts: 2,
-      replies: 3,
-      shares: 4
-    )
-  end
 
   def query_order(query, :popularity_score, sort_order, fallback_sort_field, _with_pins?) do
     # preload all three signals so arrange_opts sorter can read them, then pre-sort by combined score

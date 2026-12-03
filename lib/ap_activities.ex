@@ -58,7 +58,13 @@ defmodule Bonfire.Social.APActivities do
 
   """
   def ap_receive_activity(creator, activity, object, extra_opts \\ []) do
-    is_public? = Bonfire.Federate.ActivityPub.AdapterUtils.is_public?(activity, object)
+    is_public? =
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :is_public?,
+        [activity, object],
+        fallback_return: false
+      )
 
     with {:ok, apactivity} = result <-
            ap_receive(
@@ -187,30 +193,32 @@ defmodule Bonfire.Social.APActivities do
     debug(activity, "activity")
     debug(object, "object")
 
-    {boundary, to_circles} =
-      Bonfire.Federate.ActivityPub.AdapterUtils.incoming_boundary_circles(
-        activity,
-        object,
-        public
-      )
-      |> debug("incoming_boundary_circles")
-
-    json = json_to_store(activity, object)
-
-    # TODO: reuse logic from Posts for targeting the audience
-    opts =
-      [
-        boundary: boundary,
-        to_circles: to_circles,
-        id: uid(object),
-        verb: e(activity, :verb, :create)
-      ]
-      |> debug("ap_opts")
-
-    with {:ok, apactivity} <- insert(character, json, opts) do
+    with adapter_utils when not is_nil(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils),
+         {boundary, to_circles} =
+           adapter_utils.incoming_boundary_circles(
+             activity,
+             object,
+             public
+           )
+           |> debug("incoming_boundary_circles"),
+         json = json_to_store(activity, object),
+         # TODO: reuse logic from Posts for targeting the audience
+         opts =
+           [
+             boundary: boundary,
+             to_circles: to_circles,
+             id: uid(object),
+             verb: e(activity, :verb, :create)
+           ]
+           |> debug("ap_opts"),
+         {:ok, apactivity} <- insert(character, json, opts) do
       # TODO: set pointer_id on AP Object
       #  {:ok, _} <- FeedActivities.save_fediverse_incoming_activity(character, :create, apactivity) do # Note: using `Activities.put_assoc/` instead
       {:ok, apactivity}
+    else
+      nil -> {:error, :not_found}
+      other -> other
     end
   end
 

@@ -76,12 +76,20 @@ defmodule Bonfire.Social.Acts.Objects.Delete do
         |> Epic.assign(
           :ap_bcc,
           # the group's followers as well as the author's: a server that follows the group and not the author knows the post only through the group's announce, and would keep it
-          ActivityPub.Actor.get_external_followers(ap_object, :deletion)
-          |> Bonfire.Federate.ActivityPub.AdapterUtils.ids_or_object_ids()
+          Bonfire.Common.Utils.maybe_apply(
+            Bonfire.Federate.ActivityPub.AdapterUtils,
+            :ids_or_object_ids,
+            [ActivityPub.Actor.get_external_followers(ap_object, :deletion)],
+            fallback_return: []
+          )
           |> Kernel.++(group_followers)
           |> Kernel.++(
-            remote_followed(ap_object, id)
-            |> Bonfire.Federate.ActivityPub.AdapterUtils.ids_or_object_ids()
+            Bonfire.Common.Utils.maybe_apply(
+              Bonfire.Federate.ActivityPub.AdapterUtils,
+              :ids_or_object_ids,
+              [remote_followed(ap_object, id)],
+              fallback_return: []
+            )
           )
           |> Kernel.++(allowed_followers(object, ap_object))
           |> Enum.uniq()
@@ -109,9 +117,11 @@ defmodule Bonfire.Social.Acts.Objects.Delete do
     creator = e(object, :created, :creator, nil)
 
     if creator && !Map.get(object, :character) && !ActivityPub.Utils.public?(ap_data) do
-      case Bonfire.Federate.ActivityPub.AdapterUtils.external_recipients_for_object(
-             creator,
-             object
+      case Bonfire.Common.Utils.maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :external_recipients_for_object,
+             [creator, object],
+             fallback_return: {:error, :not_found}
            ) do
         {:ok, actors} -> Enum.map(actors, & &1.ap_id)
         _ -> []

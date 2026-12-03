@@ -38,9 +38,15 @@ defmodule Bonfire.Social.ImportOps do
   """
   @impl Bonfire.Common.ImportModule
   def perform_import("follows_import" = op, identifier, scope) do
-    with {:ok, %{} = followed} <- AdapterUtils.get_by_url_ap_id_or_username(identifier),
+    with {:ok, %{} = followed} <-
+           Utils.maybe_apply(AdapterUtils, :get_by_url_ap_id_or_username, [identifier],
+             fallback_return: {:error, :not_found}
+           ),
          # an import is re-runnable and its list routinely overlaps what the account already follows, so an existing follow is a success rather than an error to report per row
-         {:ok, _followed} <- Follows.maybe_follow(Utils.current_user(scope), followed) do
+         {:ok, _followed} <-
+           Utils.maybe_apply(Follows, :maybe_follow, [Utils.current_user(scope), followed],
+             fallback_return: {:error, :not_found}
+           ) do
       :ok
     else
       error -> Bonfire.Common.Import.handle_error(op, identifier, error)
@@ -49,7 +55,9 @@ defmodule Bonfire.Social.ImportOps do
 
   def perform_import("bookmarks_import" = op, identifier, scope) do
     with {:ok, %{} = bookmarkable} <-
-           AdapterUtils.get_or_fetch_and_create_by_uri(identifier),
+           Utils.maybe_apply(AdapterUtils, :get_or_fetch_and_create_by_uri, [identifier],
+             fallback_return: {:error, :not_found}
+           ),
          {:ok, _bookmark} <-
            Bonfire.Social.Bookmarks.bookmark(Utils.current_user(scope), bookmarkable) do
       :ok
@@ -79,7 +87,10 @@ defmodule Bonfire.Social.ImportOps do
   """
   def import_object_action(action, id, published, user)
       when is_binary(id) and (is_binary(published) or is_nil(published)) do
-    with {:ok, %{id: _} = object} <- AdapterUtils.get_or_fetch_and_create_by_uri(id) do
+    with {:ok, %{id: _} = object} <-
+           Utils.maybe_apply(AdapterUtils, :get_or_fetch_and_create_by_uri, [id],
+             fallback_return: {:error, :not_found}
+           ) do
       do_object_action(action, object, published, user)
     else
       {:error, :not_found} ->

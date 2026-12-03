@@ -659,15 +659,26 @@ defmodule Bonfire.Social.Threads do
   @doc "Runs `action` as the `current_user` in `opts` through `Bonfire.Federate.ActivityPub.Nomad`: `:thread_contains?` as `thread_contains?/3` does, for the posts we hold at the two URIs (never fetched: what we never received is in no thread of ours), or through the Mastodon API of a user from elsewhere with a token for it (`mastodon_api_token`)."
   def nomad(:thread_contains? = action, post_uri, reply_uri, opts),
     do:
-      Bonfire.Federate.ActivityPub.Nomad.run(action, [post_uri, reply_uri, opts],
-        local: fn post_uri, reply_uri, opts ->
-          thread_contains?(
-            Bonfire.Federate.ActivityPub.AdapterUtils.get_pointer_id_by_ap_id(post_uri),
-            Bonfire.Federate.ActivityPub.AdapterUtils.get_pointer_id_by_ap_id(reply_uri),
-            opts
-          )
-        end,
-        mastodon_api: action
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.Nomad,
+        :run,
+        [
+          action,
+          [post_uri, reply_uri, opts],
+          [
+            local: fn post_uri, reply_uri, opts ->
+              adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils)
+
+              thread_contains?(
+                adapter_utils && adapter_utils.get_pointer_id_by_ap_id(post_uri),
+                adapter_utils && adapter_utils.get_pointer_id_by_ap_id(reply_uri),
+                opts
+              )
+            end,
+            mastodon_api: action
+          ]
+        ],
+        fallback_return: {:error, :not_found}
       )
 
   @doc "A query of the ids of the creators of `post` and of every post up its thread (its `Replied.path`). Not boundarised: for a caller that composes it."
@@ -2273,10 +2284,12 @@ defmodule Bonfire.Social.Threads do
 
     thread_under_id =
       e(reply_to_ap_object, :pointer_id, nil) ||
-        with {:ok, placeholder_id} <-
-               Bonfire.Federate.ActivityPub.AdapterUtils.get_or_create_placeholder(
+        with adapter_utils when not is_nil(adapter_utils) <-
+               maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils),
+             {:ok, placeholder_id} <-
+               adapter_utils.get_or_create_placeholder(
                  reply_to_ap_id(activity_data, post_data),
-                 Bonfire.Federate.ActivityPub.AdapterUtils.thread_opener_id(post_data)
+                 adapter_utils.thread_opener_id(post_data)
                ) do
           placeholder_id
         else

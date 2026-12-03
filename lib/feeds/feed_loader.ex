@@ -199,6 +199,66 @@ defmodule Bonfire.Social.FeedLoader do
     end
   end
 
+  def feed(%{} = filters, opts) when is_list(opts) do
+    feed_name =
+      filters[:feed_name]
+      |> debug("feed_name")
+
+    with {:ok, preset} <- Bonfire.Social.Feeds.feed_preset_if_permitted(filters, opts),
+         {:ok, %FeedFilters{} = filters} <- prepare_feed_filters(preset, filters, opts) do
+      feed(filters, Keyword.put(opts, :feed_preset, preset))
+    else
+      {:error, :not_found} when is_nil(feed_name) or feed_name == :custom ->
+        filters
+        |> Map.put(:feed_name, nil)
+        |> prepare_feed_filters(opts)
+        ~> feed(opts)
+
+      # {:error, %Ecto.Changeset{} = cs} ->
+      #   warn(filters, "Invalid filters")
+      #   error(cs, "Could not validate feed filters")
+
+      {:error, e} ->
+        {:error, e}
+
+      e ->
+        err(e, "Could not find a preset for `#{feed_name}` or could not prepare filters")
+        # feed(%{feed_name: nil}, opts)
+    end
+  end
+
+  def feed([feed_name], opts)
+      when ((not is_nil(feed_name) and is_atom(feed_name)) or is_binary(feed_name)) and
+             is_list(opts),
+      do: feed(feed_name, opts)
+
+  def feed({feed_name, feed_id_or_ids}, opts)
+      when is_atom(feed_name) and not is_nil(feed_name) and is_list(opts) do
+    # Merge all filters (including id_before, id_after, etc.) with feed_name
+    filters =
+      if is_map(feed_id_or_ids) do
+        Map.put(feed_id_or_ids, :feed_name, feed_name)
+      else
+        %{feed_name: feed_name}
+      end
+
+    feed(filters, opts)
+  end
+
+  def feed(feed_name, opts)
+      when ((not is_nil(feed_name) and is_atom(feed_name)) or is_binary(feed_name)) and
+             is_list(opts) do
+    feed(%{feed_name: feed_name}, opts)
+  end
+
+  def feed(custom_filters, opts)
+      when (is_list(custom_filters) or is_map(custom_filters) or is_nil(custom_filters)) and
+             is_list(opts) do
+    # debug(custom_filters)
+    Enum.into(custom_filters || %{}, %{feed_name: default_feed_name(opts)})
+    |> feed(opts)
+  end
+
   # A preset with `cache: true` (eg. `trending`, whose ranking can't use an index) is served from a cached list of its ranked, preloaded entries, as the cached widgets are: one list for guests and one for everyone signed in, each loaded as that circle (`Circles.query_as_circle/1`), so nobody's restricted posts reach anyone else, and the cards drop what each viewer may not see when they render. The list holds `cached_preset_pages` pages (clamped to 1..50); a page is a slice of it, and the cursor is the position of the next one. A refresh replaces the list, so someone paging across it may see a few posts again or miss a few.
   defp cached_preset_feed(filters, preset, opts) do
     {circle, as_circle_opts} = Bonfire.Boundaries.Circles.query_as_circle(current_user(opts))
@@ -283,66 +343,6 @@ defmodule Bonfire.Social.FeedLoader do
         error(e, "Could not process pre-prepared filters")
         # feed(%{feed_name: nil}, opts)
     end
-  end
-
-  def feed(%{} = filters, opts) when is_list(opts) do
-    feed_name =
-      filters[:feed_name]
-      |> debug("feed_name")
-
-    with {:ok, preset} <- Bonfire.Social.Feeds.feed_preset_if_permitted(filters, opts),
-         {:ok, %FeedFilters{} = filters} <- prepare_feed_filters(preset, filters, opts) do
-      feed(filters, Keyword.put(opts, :feed_preset, preset))
-    else
-      {:error, :not_found} when is_nil(feed_name) or feed_name == :custom ->
-        filters
-        |> Map.put(:feed_name, nil)
-        |> prepare_feed_filters(opts)
-        ~> feed(opts)
-
-      # {:error, %Ecto.Changeset{} = cs} ->
-      #   warn(filters, "Invalid filters")
-      #   error(cs, "Could not validate feed filters")
-
-      {:error, e} ->
-        {:error, e}
-
-      e ->
-        err(e, "Could not find a preset for `#{feed_name}` or could not prepare filters")
-        # feed(%{feed_name: nil}, opts)
-    end
-  end
-
-  def feed([feed_name], opts)
-      when ((not is_nil(feed_name) and is_atom(feed_name)) or is_binary(feed_name)) and
-             is_list(opts),
-      do: feed(feed_name, opts)
-
-  def feed({feed_name, feed_id_or_ids}, opts)
-      when is_atom(feed_name) and not is_nil(feed_name) and is_list(opts) do
-    # Merge all filters (including id_before, id_after, etc.) with feed_name
-    filters =
-      if is_map(feed_id_or_ids) do
-        Map.put(feed_id_or_ids, :feed_name, feed_name)
-      else
-        %{feed_name: feed_name}
-      end
-
-    feed(filters, opts)
-  end
-
-  def feed(feed_name, opts)
-      when ((not is_nil(feed_name) and is_atom(feed_name)) or is_binary(feed_name)) and
-             is_list(opts) do
-    feed(%{feed_name: feed_name}, opts)
-  end
-
-  def feed(custom_filters, opts)
-      when (is_list(custom_filters) or is_map(custom_filters) or is_nil(custom_filters)) and
-             is_list(opts) do
-    # debug(custom_filters)
-    Enum.into(custom_filters || %{}, %{feed_name: default_feed_name(opts)})
-    |> feed(opts)
   end
 
   @doc """
@@ -1887,14 +1887,28 @@ defmodule Bonfire.Social.FeedLoader do
   @doc "Runs `action` as the `current_user` in `opts` through `Bonfire.Federate.ActivityPub.Nomad`: `:feed_contains?` as `feed_contains?/3` does, for the post we hold at `uri` (never fetched: what we never received is in no feed of ours), or through the Mastodon API of a user from elsewhere with a token for it (`mastodon_api_token`, their home feed being `:my`)."
   def nomad(:feed_contains? = action, feed, uri, opts),
     do:
-      Bonfire.Federate.ActivityPub.Nomad.run(action, [feed, uri, opts],
-        local: fn feed, uri, opts ->
-          case Bonfire.Federate.ActivityPub.AdapterUtils.get_pointer_id_by_ap_id(uri) do
-            nil -> false
-            id -> !!feed_contains?(feed, id, opts)
-          end
-        end,
-        mastodon_api: action
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.Nomad,
+        :run,
+        [
+          action,
+          [feed, uri, opts],
+          [
+            local: fn feed, uri, opts ->
+              case maybe_apply(
+                     Bonfire.Federate.ActivityPub.AdapterUtils,
+                     :get_pointer_id_by_ap_id,
+                     [uri],
+                     fallback_return: nil
+                   ) do
+                nil -> false
+                id -> !!feed_contains?(feed, id, opts)
+              end
+            end,
+            mastodon_api: action
+          ]
+        ],
+        fallback_return: {:error, :not_found}
       )
 
   def feed_contains?(feed_name, object, opts \\ [])

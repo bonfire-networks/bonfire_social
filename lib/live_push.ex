@@ -43,6 +43,18 @@ defmodule Bonfire.Social.LivePush do
     end
   end
 
+  def emit_live(%{id: _, activity: _activity} = object, feed_ids, opts) do
+    activity_from_object(object)
+    |> emit_live(feed_ids, opts)
+    # hand back the object with its prepared activity, since that is what a caller of this shape has
+    |> Map.put(object, :activity, ...)
+  end
+
+  def emit_live(other, _feed_ids, _opts) do
+    warn(other, "nothing to broadcast: not an activity, and carrying none")
+    other
+  end
+
   @doc "Whether the object (or the activity's own object) has an id dated in the future, so reads hide it until then."
   def scheduled_for_later?(activity, object \\ nil) do
     object_id =
@@ -100,18 +112,6 @@ defmodule Bonfire.Social.LivePush do
     end
 
     activity
-  end
-
-  def emit_live(%{id: _, activity: _activity} = object, feed_ids, opts) do
-    activity_from_object(object)
-    |> emit_live(feed_ids, opts)
-    # hand back the object with its prepared activity, since that is what a caller of this shape has
-    |> Map.put(object, :activity, ...)
-  end
-
-  def emit_live(other, _feed_ids, _opts) do
-    warn(other, "nothing to broadcast: not an activity, and carrying none")
-    other
   end
 
   @doc """

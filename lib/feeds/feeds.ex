@@ -158,6 +158,11 @@ defmodule Bonfire.Social.Feeds do
     end
   end
 
+  def feed_preset_if_permitted(other, _opts) do
+    debug(other, "Feed preset name is not valid")
+    {:error, :not_found}
+  end
+
   # A saved feed's `filters.feed_name` names the feed it was saved from (its base), and the saved filters merge over the base's. Built-in presets are not resolved, as some name another feed in their filters (eg. `my_requests`). A name that is no preset leaves the saved filters as they are
   defp with_base_filters(%{built_in: true} = preset, _name, _opts), do: {:ok, preset}
 
@@ -198,11 +203,6 @@ defmodule Bonfire.Social.Feeds do
     |> Map.new()
     |> Map.delete(:feed_ids)
     |> Map.reject(fn {_key, value} -> :feed_ids in List.wrap(value) end)
-  end
-
-  def feed_preset_if_permitted(other, _opts) do
-    debug(other, "Feed preset name is not valid")
-    {:error, :not_found}
   end
 
   # Preset `name`/`description` and the `assigns` display keys (`page_title`/`feed_title`/`feedback_*`)
@@ -756,14 +756,14 @@ defmodule Bonfire.Social.Feeds do
     )
   end
 
+  def target_feeds_classified({_, %{} = object}, creator, opts),
+    do: target_feeds_classified(object, creator, opts)
+
   # the posts above a reply, from the thread's first post to the one it answers, whose bells cover it (`bell_subscribers/4`)
   defp with_ancestors(opts, path) when is_list(opts) and is_list(path) and path != [],
     do: Keyword.put_new(opts, :ancestors, path)
 
   defp with_ancestors(opts, _), do: opts
-
-  def target_feeds_classified({_, %{} = object}, creator, opts),
-    do: target_feeds_classified(object, creator, opts)
 
   @doc """
   Retrieves custom feeds if specified in the options.
@@ -954,8 +954,9 @@ defmodule Bonfire.Social.Feeds do
 
       # include outboxes of everyone I follow
       with _ when not is_nil(current_user) <- current_user,
+           follows when not is_nil(follows) <- maybe_module(Follows),
            followings when is_list(followings) <-
-             Follows.all_followed_outboxes(current_user,
+             follows.all_followed_outboxes(current_user,
                include_followed_categories:
                  Bonfire.Common.Settings.get(
                    [Bonfire.Social.Feeds, :include, :followed_categories],

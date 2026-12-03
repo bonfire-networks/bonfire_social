@@ -260,10 +260,14 @@ defmodule Bonfire.Social do
     debug(subject, "subject")
 
     # cheap settings-level early exit only, because `Outgoing.maybe_federate` re-runs the full `federate_outgoing?` gate (incl. the actor-boundary check, which needs `:peered` preloaded) after preloading the subject, so checking it here too would both raise on unpreloaded subjects and duplicate the grants query
-    if federating?(subject) |> debug("federating?") do
+    outgoing =
+      if federating?(subject) |> debug("federating?"),
+        do: maybe_module(Bonfire.Federate.ActivityPub.Outgoing)
+
+    if outgoing do
       debug(verb, "maybe prepare outgoing federation with verb...")
 
-      Bonfire.Federate.ActivityPub.Outgoing.maybe_federate(
+      outgoing.maybe_federate(
         subject,
         verb,
         object || e(activity, :object, nil) || e(activity, :object_id, nil),
@@ -293,8 +297,9 @@ defmodule Bonfire.Social do
 
   """
   def federate_outgoing?(subject \\ nil, opts \\ []) do
-    Bonfire.Common.Extend.module_enabled?(Bonfire.Federate.ActivityPub.Outgoing, subject) and
-      Bonfire.Federate.ActivityPub.Outgoing.federate_outgoing?(subject, opts)
+    if outgoing = maybe_module(Bonfire.Federate.ActivityPub.Outgoing, subject),
+      do: outgoing.federate_outgoing?(subject, opts),
+      else: false
   end
 
   @doc """
@@ -314,8 +319,9 @@ defmodule Bonfire.Social do
 
   """
   def federating?(subject \\ nil) do
-    Bonfire.Common.Extend.module_enabled?(Bonfire.Federate.ActivityPub, subject) and
-      Bonfire.Federate.ActivityPub.federating?(subject)
+    if federate_activitypub = maybe_module(Bonfire.Federate.ActivityPub, subject),
+      do: federate_activitypub.federating?(subject),
+      else: false
   end
 
   @doc """

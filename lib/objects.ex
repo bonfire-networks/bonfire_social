@@ -212,6 +212,12 @@ defmodule Bonfire.Social.Objects do
     |> Activities.activity_under_object()
   end
 
+  def maybe_preload_activity_object(pointer, opts),
+    do:
+      pointer
+      |> Activities.prepare_subject_and_creator(opts)
+      |> Activities.activity_under_object()
+
   defp maybe_preload_direct_creator(%{activity: %{object: media} = activity} = pointer, opts)
        when is_struct(media, Bonfire.Files.Media) do
     if match?(%{creator: %{profile: %{id: _}}}, media) do
@@ -226,12 +232,6 @@ defmodule Bonfire.Social.Objects do
   end
 
   defp maybe_preload_direct_creator(other, _opts), do: other
-
-  def maybe_preload_activity_object(pointer, opts),
-    do:
-      pointer
-      |> Activities.prepare_subject_and_creator(opts)
-      |> Activities.activity_under_object()
 
   @doc """
   Preloads the reply creator for an object.
@@ -472,6 +472,19 @@ defmodule Bonfire.Social.Objects do
     end
   end
 
+  # When something ends: its end, else the end of the day it starts (the next midnight, in its time zone, else UTC), as something with no end lasts that day.
+  defmacrop time_span_end(ts) do
+    quote do
+      fragment(
+        "COALESCE(?, (date_trunc('day', ? AT TIME ZONE COALESCE(?, 'UTC')) + interval '1 day') AT TIME ZONE COALESCE(?, 'UTC'))",
+        unquote(ts).has_end,
+        unquote(ts).has_beginning,
+        unquote(ts).timezone,
+        unquote(ts).timezone
+      )
+    end
+  end
+
   def maybe_filter(query, filters, opts \\ [])
 
   def maybe_filter(query, filters, opts) when is_list(filters) or is_map(filters) do
@@ -612,19 +625,6 @@ defmodule Bonfire.Social.Objects do
   # end
 
   # the `tags` filter moved to `Bonfire.Tag.FeedFilters`, which is the extension that owns a Tagged row, and reaches feed queries through `Bonfire.Common.FeedFilterModule`
-
-  # When something ends: its end, else the end of the day it starts (the next midnight, in its time zone, else UTC), as something with no end lasts that day.
-  defmacrop time_span_end(ts) do
-    quote do
-      fragment(
-        "COALESCE(?, (date_trunc('day', ? AT TIME ZONE COALESCE(?, 'UTC')) + interval '1 day') AT TIME ZONE COALESCE(?, 'UTC'))",
-        unquote(ts).has_end,
-        unquote(ts).has_beginning,
-        unquote(ts).timezone,
-        unquote(ts).timezone
-      )
-    end
-  end
 
   # when things happen (the `time_span` mixin, eg. events): which side of now. Something with no end lasts until the end of the day it starts, in its time zone (`time_span_end/1`).
   def maybe_filter(query, {:time_span, side}, _opts)
@@ -1591,7 +1591,12 @@ defmodule Bonfire.Social.Objects do
       )
       when object_type != "Tombstone" do
     with pointer_id when is_binary(pointer_id) <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.pointer_id_from_ap_object(object),
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :pointer_id_from_ap_object,
+             [object],
+             fallback_return: nil
+           ),
          {:ok, post} <- Bonfire.Common.Needles.get(pointer_id, skip_boundary_check: true),
          {:author_delete?, false} <-
            {:author_delete?, deleted_by_signed_author?(creator, activity, pointer_id)},
@@ -1613,7 +1618,12 @@ defmodule Bonfire.Social.Objects do
       {:author_delete?, true} ->
         ap_maybe_delete(
           creator,
-          Bonfire.Federate.ActivityPub.AdapterUtils.pointer_id_from_ap_object(object)
+          maybe_apply(
+            Bonfire.Federate.ActivityPub.AdapterUtils,
+            :pointer_id_from_ap_object,
+            [object],
+            fallback_return: nil
+          )
         )
 
       _ ->
@@ -1622,6 +1632,26 @@ defmodule Bonfire.Social.Objects do
           "a moderator's removal of something we hold in no group, so nothing to remove"
         )
 
+        {:ok, :skip}
+    end
+  end
+
+  def ap_receive_activity(creator, _activity, object) do
+    # TODO: double check for Delete activity type?
+    case maybe_apply(
+           Bonfire.Federate.ActivityPub.AdapterUtils,
+           :pointer_id_from_ap_object,
+           [object],
+           fallback_return: nil
+         ) do
+      pointer_id when is_binary(pointer_id) ->
+        ap_maybe_delete(creator, pointer_id)
+
+      _e ->
+        # We received a Delete for an object we don't have locally, so there's nothing to
+        # delete. Skip cleanly rather than returning an error (which the federation Oban
+        # worker would retry 3x and log as a federation error). See bonfire-app#1784.
+        debug(object, "Delete received for an unknown object, skipping (nothing to delete)")
         {:ok, :skip}
     end
   end
@@ -1686,21 +1716,6 @@ defmodule Bonfire.Social.Objects do
           {:ok, _post, %{} = group} -> group
           _ -> nil
         end
-    end
-  end
-
-  def ap_receive_activity(creator, _activity, object) do
-    # TODO: double check for Delete activity type?
-    case Bonfire.Federate.ActivityPub.AdapterUtils.pointer_id_from_ap_object(object) do
-      pointer_id when is_binary(pointer_id) ->
-        ap_maybe_delete(creator, pointer_id)
-
-      _e ->
-        # We received a Delete for an object we don't have locally, so there's nothing to
-        # delete. Skip cleanly rather than returning an error (which the federation Oban
-        # worker would retry 3x and log as a federation error). See bonfire-app#1784.
-        debug(object, "Delete received for an unknown object, skipping (nothing to delete)")
-        {:ok, :skip}
     end
   end
 

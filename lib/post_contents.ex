@@ -976,6 +976,8 @@ defmodule Bonfire.Social.PostContents do
       Bonfire.Tag.ap_receive_hashtags(tags)
       |> debug("incoming hashtags")
 
+    adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils)
+
     #  TODO: put somewhere reusable by other types
     mentions =
       for %{"type" => "Mention"} = mention <- tags do
@@ -986,9 +988,8 @@ defmodule Bonfire.Social.PostContents do
         with %{} = character <-
                ed(direct_recipients, tag_url, nil) ||
                  from_ok(
-                   Bonfire.Federate.ActivityPub.AdapterUtils.get_or_fetch_character_by_ap_id(
-                     tag_url || mention["name"]
-                   )
+                   adapter_utils &&
+                     adapter_utils.get_or_fetch_character_by_ap_id(tag_url || mention["name"])
                  ),
              # with {:ok, %{} = character} <-
              #        e(direct_recipients, tag_url, nil) ||
@@ -1070,7 +1071,9 @@ defmodule Bonfire.Social.PostContents do
         parse_remote_links: regular_links == [],
         # relative links in the content point to the remote instance, so resolve them against the object's web URL, or else its id
         link_base:
-          Bonfire.Federate.ActivityPub.AdapterUtils.ap_object_web_url(post_data) ||
+          if(adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils),
+            do: adapter_utils.ap_object_web_url(post_data)
+          ) ||
             post_data["id"]
       ]
     }
@@ -1252,23 +1255,24 @@ defmodule Bonfire.Social.PostContents do
     field_names = Enum.map(fields, fn {name, _text, _format} -> name end)
     texts = Enum.map(fields, fn {_name, text, _format} -> text end)
 
-    case Bonfire.Translation.translate_batch(texts, source_lang, target_lang, opts) do
-      {:ok, translations} ->
-        result =
-          Enum.zip(field_names, translations)
-          |> Map.new(fn {name, translated} ->
-            # what the translation service answers is not trusted, and an HTML translation is put into the page as HTML
-            {name,
-             if(opts[:format] == :html and is_binary(translated),
-               do: Text.maybe_sane_html(translated),
-               else: translated
-             )}
-          end)
+    with translation when not is_nil(translation) <- maybe_module(Bonfire.Translation),
+         {:ok, translations} <-
+           translation.translate_batch(texts, source_lang, target_lang, opts) do
+      result =
+        Enum.zip(field_names, translations)
+        |> Map.new(fn {name, translated} ->
+          # what the translation service answers is not trusted, and an HTML translation is put into the page as HTML
+          {name,
+           if(opts[:format] == :html and is_binary(translated),
+             do: Text.maybe_sane_html(translated),
+             else: translated
+           )}
+        end)
 
-        {:ok, result}
-
-      {:error, _} = error ->
-        error
+      {:ok, result}
+    else
+      nil -> {:error, :not_found}
+      {:error, _} = error -> error
     end
   end
 end

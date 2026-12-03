@@ -74,16 +74,21 @@ defmodule Bonfire.Social.Fake do
 
   # Helper to create appropriate test content based on feed type
   def create_test_content(preset, user, other_user, i \\ 1) do
+    posts_fake = Common.Extend.maybe_module(Bonfire.Posts.Fake)
+    follows = Common.Extend.maybe_module(Bonfire.Social.Graph.Follows)
+    instances = Common.Extend.maybe_module(Bonfire.Federate.ActivityPub.Instances)
+    peered = Common.Extend.maybe_module(Bonfire.Federate.ActivityPub.Peered)
+
     case preset do
       :my ->
         {:ok, %Bonfire.Data.Social.Follow{} = follow} =
-          Bonfire.Social.Graph.Follows.follow(user, other_user)
+          follows.follow(user, other_user)
 
         #  {:ok, %Bonfire.Data.Social.Follow{} = follow} =
         #          Bonfire.Social.Graph.Follows.follow(other_user, user)
 
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{
               name: "followed user post #{i}",
               html_body: "content from someone I follow #{i}"
@@ -101,15 +106,15 @@ defmodule Bonfire.Social.Fake do
         boundary = "public"
 
         {:ok, _instance} =
-          Bonfire.Federate.ActivityPub.Instances.get_or_create(instance_url)
+          instances.get_or_create(instance_url)
           |> debug("instance created")
 
         {:ok, _peered} =
-          Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(remote_user, actor_url)
+          peered.save_canonical_uri(remote_user, actor_url)
           |> debug("user attached to instance")
 
         remote_post =
-          Bonfire.Posts.Fake.fake_post!(remote_user, boundary, %{
+          posts_fake.fake_post!(remote_user, boundary, %{
             post_content: %{
               name: "remote post #{i}",
               html_body: "content from fediverse #{i}"
@@ -119,7 +124,7 @@ defmodule Bonfire.Social.Fake do
         post_url = "#{instance_url}/post/1"
 
         {:ok, _peered_post} =
-          Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(remote_post, post_url)
+          peered.save_canonical_uri(remote_post, post_url)
           |> debug("post attached to instance")
 
         # `fake_post!` publishes the post to this instance's *local* feed (public posts
@@ -143,7 +148,7 @@ defmodule Bonfire.Social.Fake do
 
       :likes ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{name: "likeable post #{i}", html_body: "likeable content #{i}"}
           })
 
@@ -152,7 +157,7 @@ defmodule Bonfire.Social.Fake do
 
       :my_boosts ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{name: "boostable post #{i}", html_body: "boostable content #{i}"}
           })
 
@@ -160,12 +165,12 @@ defmodule Bonfire.Social.Fake do
         {post, boost}
 
       :user_followers ->
-        {:ok, follow} = Bonfire.Social.Graph.Follows.follow(user, other_user)
+        {:ok, follow} = follows.follow(user, other_user)
 
         {other_user, follow}
 
       :user_following ->
-        {:ok, follow} = Bonfire.Social.Graph.Follows.follow(other_user, user)
+        {:ok, follow} = follows.follow(other_user, user)
 
         {user, follow}
 
@@ -175,7 +180,7 @@ defmodule Bonfire.Social.Fake do
 
       :bookmarks ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{
               name: "bookmarkable post #{i}",
               html_body: "bookmarkable content #{i}"
@@ -188,7 +193,7 @@ defmodule Bonfire.Social.Fake do
 
       :hashtag ->
         post =
-          Bonfire.Posts.Fake.fake_post!(user, "public", %{
+          posts_fake.fake_post!(user, "public", %{
             post_content: %{name: "tagged post #{i}", html_body: "post with #test #{i}"}
           })
 
@@ -196,7 +201,7 @@ defmodule Bonfire.Social.Fake do
 
       :mentions ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{
               name: "mention me #{i}",
               html_body: "@#{user.character.username} hey #{i}"
@@ -207,7 +212,7 @@ defmodule Bonfire.Social.Fake do
 
       :trending_links ->
         post =
-          Bonfire.Posts.Fake.fake_post!(user, "public", %{
+          posts_fake.fake_post!(user, "public", %{
             post_content: %{
               name: "link post #{i}",
               html_body: "post with link https://doi.org/10.1080/1047840X.2012.720832 #{i}"
@@ -221,7 +226,7 @@ defmodule Bonfire.Social.Fake do
 
       :my_flags ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{name: "flagged post #{i}", html_body: "content #{i}"}
           })
 
@@ -232,7 +237,7 @@ defmodule Bonfire.Social.Fake do
 
       :flagged_content ->
         post =
-          Bonfire.Posts.Fake.fake_post!(
+          posts_fake.fake_post!(
             Bonfire.Me.Fake.fake_user!("author of flagged content #{i}"),
             "mentions",
             %{
@@ -334,12 +339,12 @@ defmodule Bonfire.Social.Fake do
 
       :discussions ->
         original_post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{name: "original post #{i}", html_body: "original post content #{i}"}
           })
 
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             reply_to_id: original_post.id,
             post_content: %{html_body: "default post content (as reply of #{i})"}
           })
@@ -351,12 +356,12 @@ defmodule Bonfire.Social.Fake do
 
       :recent_discussions ->
         original_post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{name: "original post #{i}", html_body: "original post content #{i}"}
           })
 
         _reply =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             reply_to_id: original_post.id,
             post_content: %{html_body: "reply to post #{i}"}
           })
@@ -435,7 +440,7 @@ defmodule Bonfire.Social.Fake do
       other
       when is_nil(other) or other in [:posts, :user_by_object_type, :user_activities] ->
         post =
-          Bonfire.Posts.Fake.fake_post!(other_user, "public", %{
+          posts_fake.fake_post!(other_user, "public", %{
             post_content: %{html_body: "default post content #{i}"}
           })
 
@@ -487,13 +492,15 @@ defmodule Bonfire.Social.Fake do
   end
 
   def post_with_media(user, media_or_type \\ :images, label) do
+    posts_fake = Common.Extend.maybe_module(Bonfire.Posts.Fake)
+
     media =
       case media_or_type do
         %{} -> media_or_type
         type -> upload_media(media_or_type, user, "Post Media #{label}")
       end
 
-    Bonfire.Posts.Fake.fake_post!(user, "public", %{
+    posts_fake.fake_post!(user, "public", %{
       post_content: %{name: "Post with Media #{label}", html_body: "media content post"},
       uploaded_media: [media]
     })

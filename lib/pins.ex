@@ -873,15 +873,18 @@ defmodule Bonfire.Social.Pins do
   def ap_publish_activity(subject, verb, pin) do
     # user pins federate on the user's `featured`; instance-wide pins (subject = instance scope) on
     # the instance's service/Application actor's `featured`
+    adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils)
+
     with {:ok, pinner} <- pin_federating_actor(subject || pin.edge.subject_id),
-         true <- featured_owner?(pin.edge.subject_id, pinner) || :ignore do
+         true <- featured_owner?(pin.edge.subject_id, pinner) || :ignore,
+         true <- not is_nil(adapter_utils) || :ignore do
       # preload locality at the binding so `canonical_url` classifies without an on-demand raise
       # (pinned objects vary — superset pruned per schema; no-op when we only have the id)
       object =
         (e(pin.edge, :object, nil) || pin.edge.object_id)
         |> repo().maybe_preload([character: [:peered], created: [:peered]], prune: true)
 
-      object_ap_id = Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(object)
+      object_ap_id = adapter_utils.federated_object_id(object)
 
       # a group's `featured` when a moderator pins to it: the lib then cc's the group, which announces it (`ActivityPub.add/2`)
       owner_id =
