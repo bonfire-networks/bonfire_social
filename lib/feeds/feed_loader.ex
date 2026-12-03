@@ -527,6 +527,23 @@ defmodule Bonfire.Social.FeedLoader do
     |> debug("m2")
   end
 
+  # a preset's filters can already be a `%FeedFilters{}`, which `FeedFilters.validate/1` takes as checked, so the caller's filters merged into it (eg. `sort_by: "like_count"` from a URL) would reach the query uncast. Cast them onto the preset instead. Keys the schema doesn't have (eg. `:by`, which `parameterize_filters/3` reads), `feed_name` (which `FeedFilters.changeset/2` handles apart) and values that fail to cast are merged as they are, as before
+  defp merge_feed_filters(%FeedFilters{} = preset_filters, custom_filters, feed_filters) do
+    custom_filters = merge_feed_filters(custom_filters, feed_filters) || %{}
+
+    changeset = FeedFilters.changeset(preset_filters, Map.drop(custom_filters, [:feed_name]))
+
+    if changeset.errors != [], do: warn(changeset.errors, "Could not cast some feed filters")
+
+    cast_fields = FeedFilters.supported_filters() -- [:feed_name | Keyword.keys(changeset.errors)]
+
+    Enums.merge_as_map(
+      Ecto.Changeset.apply_changes(changeset),
+      Map.drop(custom_filters, cast_fields)
+    )
+    |> debug("m3")
+  end
+
   # TODO: optimise
   defp merge_feed_filters(preset_filters, custom_filters, feed_filters) do
     # Enums.merge_to_struct(FeedFilters, preset_filters, merge_feed_filters(custom_filters, feed_filters) |> debug("m1"))
