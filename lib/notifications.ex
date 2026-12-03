@@ -42,6 +42,16 @@ defmodule Bonfire.Social.Notifications do
   end
 
   @doc """
+  The headings the preferences page sorts its rows under, in display order, from config: `{key, %{name: ...}}`. A row category names its heading with `group:`.
+  """
+  def row_groups do
+    Config.get([__MODULE__, :row_groups], [],
+      name: l("Notification preference groups"),
+      description: l("The headings notification preferences are listed under.")
+    )
+  end
+
+  @doc """
   One category by key, or nil. Also takes `{key, category}` as `categories_shown/1` gives it, and returns that category without reading config again, so a caller already holding one can pass it to any function here that takes a key.
   """
   def category({_key, %{} = category}), do: category

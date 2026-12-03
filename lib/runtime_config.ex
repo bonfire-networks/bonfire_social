@@ -34,12 +34,19 @@ defmodule Bonfire.Social.RuntimeConfig do
 
     # The kinds of notification this instance distinguishes, in display order, read by `Bonfire.Social.Notifications`. ONE declaration per category, shared by the notification centre's chips and its "Notify me about" switches, so a switch can never hide something different from what its chip shows. The key is the verb the category covers, `activity_types` overrides that where a category isn't one verb, `name_pluralized`/`icon` override what the verb registry declares, `chip_name` is a shorter label for the chip where `name_pluralized` would not fit one, and `chip`/`row` say where it appears (`false` nowhere, `:unimplemented` only while the instance shows unbuilt UI). Labels and icons are UI-facing but live here because the Mastodon API, the unseen badge and the digest read the same taxonomy, as feed presets already do below
     # `experiences` is the other half: which of `Bonfire.Social.Activities.experienced_as/2`'s answers this category covers, defaulting to its own key. That is what a preference, an icon and a phrase turn on, while `activity_types` is what a query can select, and the two cannot be derived from each other: the same stored `:create` row is a mention to one person and nothing in particular to another. Declaring both keeps a category wrong in one place rather than in four, and an experience no category claims falls to `other`
+    # `group` places a row under one of the preferences page's headings (`Notifications.row_groups/0` names them, in display order): who is talking to you, who is reacting to what you posted, and the rest. Rows keep config order within their group
     # Each category is read two ways that cannot share code, so keep them in step: queries select by its `filters:` (else its `activity_types`) through `Notifications.query_filters_for/2`, and push, email, wording and the Mastodon type go by its `experiences:` through `Activities.experienced_as/2`. `Bonfire.Social.NotificationCategoriesEquivalenceTest` fails when the two disagree about a kind of notification
     config :bonfire_social, Bonfire.Social.Notifications,
+      row_groups: [
+        talking_to_you: %{name: l("Talking to you")},
+        reacting: %{name: l("Reacting to your posts")},
+        everything_else: %{name: l("Everything else")}
+      ],
       categories: [
         # not "All": categories switched off in preferences are excluded from this view, and there is nothing to switch off for it
         latest: %{name_pluralized: l("Latest"), activity_types: [], experiences: [], row: false},
         mention: %{
+          group: :talking_to_you,
           name_pluralized: l("Mentions"),
           description: l("Posts that mention or address you"),
           # what the preference switch selects by, which can only ask for a verb: every non-reply post reaching your notifications. TODO: exact once there is a filter for leaving out what names you, which is the exclusion side of the chip's `tags` below
@@ -54,6 +61,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         },
         # replies that do not name you. One that does is a mention (`experienced_as/2` asks that first), which is how Mastodon notifies anyone and so how every reply from there arrives; what is left here is the kind Mastodon would not notify at all. Answering a post and answering something that is not a post are one thing to be told about and two things to render
         extra_replies: %{
+          group: :talking_to_you,
           name_pluralized: l("Replies (without mention)"),
           chip_name: l("Replies"),
           description:
@@ -81,6 +89,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         },
         # every kind of ask, as one switch and one chip. A query cannot tell the kinds apart, since all are one `:request` verb and only the edge says what was asked for, so a category per kind would select every ask. TODO: split into `follow_request` and `quote` below once a filter can read what the edge asked for
         request: %{
+          group: :talking_to_you,
           name_pluralized: l("Requests"),
           description:
             l(
@@ -140,6 +149,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         #   path_aliases: ["quote_requests"]
         # },
         boost: %{
+          group: :reacting,
           name_pluralized: l("Boosts"),
           phrases: %{boost: l("boosted your activity")},
           filters: %{activity_types: [:boost]},
@@ -152,6 +162,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         },
         # named for the general thing rather than the one kind of it: an emoji reaction is a like carrying an emoji, and somebody who stopped wanting likes did not mean "except the ones with a picture on". The query still selects the `like` verb, which is what both are stored as, and the key names no verb so the icon is declared here rather than inherited
         react: %{
+          group: :reacting,
           name_pluralized: l("Reactions"),
           activity_types: [:like],
           experiences: [:like, :react],
@@ -170,6 +181,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           path_aliases: ["reactions", "likes", "like"]
         },
         follow: %{
+          group: :reacting,
           name_pluralized: l("New followers"),
           chip_name: l("Follows"),
           # overrides the verb's own icon, which the other categories inherit (the `follow` verb declares none)
@@ -202,6 +214,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         # },
         # TODO: an accepted quote ("X quoted your post") needs a chip once a filter can read `accepted_at`; the switch already works, as it excludes the verb
         quote: %{
+          group: :reacting,
           name_pluralized: l("Quotes"),
           chip: :unimplemented,
           # `:quote` is the ask to quote once approved, read by the one who made it. Its row is a header naming who approved it (the author of the quoted post), then the quoted post
@@ -213,6 +226,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         },
         # direct messages, so they have switches of their own rather than falling to Other's, where quieting votes and pins would also silence them. A row but no chip, and no "Show in Latest" switch (`centre: false`), since messages arrive in the inbox and never in the notifications feed
         message: %{
+          group: :talking_to_you,
           name_pluralized: l("Messages"),
           description: l("Direct messages sent to you"),
           chip: false,
@@ -233,6 +247,7 @@ defmodule Bonfire.Social.RuntimeConfig do
         # Claims no experience of its own: `Notifications.category_for/1` answers nil for anything undeclared and the caller reads this switch, so an experience nothing names (a write, a vote, an ask for something unusual) lands here without being listed
         # `catch_all`: its chip shows what no other chip does, which `Notifications` computes from the chips, so a new chip narrows it by itself. Its switch hides the same, and its chip still shows it while the switch is off
         other: %{
+          group: :everything_else,
           name_pluralized: l("Other activity"),
           chip_name: l("Other"),
           # its name can't say what it holds, since that is whatever no other row does, so the preferences row shows this beside it. Only what its switches govern
