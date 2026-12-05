@@ -652,20 +652,19 @@ defmodule Bonfire.Social.APActivities do
     Map.put(struct, :activity, updated_activity)
   end
 
-  defp inject_nested_objects_into_json(list, json_fields, nested_objects) when is_list(list) do
-    Enum.map(list, &inject_nested_objects_into_json(&1, json_fields, nested_objects))
-  end
+  # TODO: shadowed by the first `inject_nested_objects_into_json` clause, which already handles every list
+  # defp inject_nested_objects_into_json(list, json_fields, nested_objects) when is_list(list) do
+  #   Enum.map(list, &inject_nested_objects_into_json(&1, json_fields, nested_objects))
+  # end
 
   defp inject_nested_objects_into_json(other, _json_fields, _nested_objects), do: other
 
-  @doc """
-  Injects loaded objects into a JSON map by matching pointer_id, ap_id, or ap_actor_id.
-
-  This function iterates through the specified json_fields and:
-  1. For fields containing a map with one of those IDs, adds a "nested_object" key with the loaded object
-  2. For fields containing a list, processes each item in the list that has one of those IDs
-  3. Leaves other fields unchanged
-  """
+  # Injects loaded objects into a JSON map by matching pointer_id, ap_id, or ap_actor_id.
+  #
+  # This function iterates through the specified json_fields and:
+  # 1. For fields containing a map with one of those IDs, adds a "nested_object" key with the loaded object
+  # 2. For fields containing a list, processes each item in the list that has one of those IDs
+  # 3. Leaves other fields unchanged
   defp inject_nested_objects_into_json_map(json, json_fields, nested_objects) do
     debug({json, json_fields}, "info: inject_nested_objects_into_json_map input")
 

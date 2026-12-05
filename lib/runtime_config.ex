@@ -361,9 +361,6 @@ defmodule Bonfire.Social.RuntimeConfig do
     # locale, so the stored value is effectively the untranslated msgid. The actual per-request
     # translation happens at the point of display, via `Bonfire.Social.Feeds.localise_tree/3` — which
     # covers `name`/`description` plus the `assigns` display keys (`page_title`/`feed_title`/`feedback_*`).
-    # what a media feed's rows (one per `Media`) show: each file as a post shows it, one per row, as `/media` does (only the composer's media picker lays them out in a grid). A preset without it shows its rows as link cards
-    media_feed_assigns = [custom_preview: Bonfire.UI.Social.Activity.MediaTileLive]
-
     config :bonfire_social, Bonfire.Social.Feeds,
       query_with_deferred_join: true,
       # boundary class → the guest/local/federated instance feeds an activity fans out to (read by `Feeds.global_feed_ids/1`). Promoted from a module attribute so instances can override:
@@ -775,61 +772,6 @@ defmodule Bonfire.Social.RuntimeConfig do
         #   filters: %FeedFilters{object_types: [:post]},
         #   icon: "mingcute:comment-fill"
         # },
-        research: %{
-          name: l("Research"),
-          built_in: true,
-          description: l("All known research publications"),
-          # TODO: move this preset to `bonfire_files`' config, beside the `media_types` field it filters by
-          # a map rather than `%FeedFilters{}`, since `media_types` is declared by `bonfire_files` and a struct literal would need it at compile time
-          filters: %{
-            media_types: [:research]
-          },
-          icon: "ph:microscope-duotone",
-          assigns: [enable_marker: true] ++ media_feed_assigns
-        },
-        # the media feeds list files and embeds together: a link's kind is decided when it is saved (`Bonfire.Files.link_type/2`), so each filter only matches a stored type
-        # TODO: move these presets to `bonfire_files`' config, beside the `media_types` field they filter by; maps for the same reason as `research` above
-        images: %{
-          name: l("Images"),
-          built_in: true,
-          description: l("All known images"),
-          filters: %{
-            media_types: ["image"]
-          },
-          icon: "ph:image-duotone",
-          assigns: media_feed_assigns
-        },
-        videos: %{
-          name: l("Videos"),
-          built_in: true,
-          description: l("All known videos"),
-          filters: %{
-            media_types: ["video"]
-          },
-          icon: "ph:video-duotone",
-          assigns: media_feed_assigns
-        },
-        audio: %{
-          name: l("Audio"),
-          built_in: true,
-          description: l("All known audio"),
-          filters: %{
-            media_types: ["audio"]
-          },
-          icon: "ph:waveform-duotone",
-          assigns: media_feed_assigns
-        },
-        documents: %{
-          name: l("Documents"),
-          built_in: true,
-          description: l("All known documents"),
-          filters: %{
-            media_types: ["document"]
-          },
-          icon: "ph:file-text-duotone",
-          assigns: media_feed_assigns
-        },
-
         # Hashtag feeds
         # TODO: move this preset and `mentions` below to `bonfire_tag`'s config, beside the `tags` field they filter by
         hashtag: %{
@@ -1049,49 +991,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             # the window is part of the cached ranking, and the list may end at its page cap: no "Show older"
             time_limit_fixed: true
           ]
-        },
-        # `Bonfire.Social.Media.trending_links/1` (the trending links widget and the Mastodon trends API) loads this preset by name, so it must exist. Kept out of the nav until its media query is fast enough for live requests
-        trending_links: %{
-          name: l("Trending links"),
-          built_in: true,
-          description: l("Most boosted posts with links"),
-          filters: %FeedFilters{
-            feed_name: :trending_links,
-            exclude_activity_types: [:reply, :boost],
-            media_types: [:link],
-            sort_by: :popularity_score,
-            sort_order: :desc,
-            time_limit: 7,
-            show_objects_only_once: false
-          },
-          # served from a cached list for the viewer's circle, as `trending` is: the widget, the Mastodon trends API and this page read it
-          cache: true,
-          exclude_from_nav: true,
-          icon: "ph:newspaper-duotone",
-          assigns:
-            [
-              page: "trending_links",
-              page_title: l("Trending links"),
-              feedback_title: l("No trending links yet"),
-              feedback_message: l("Share interesting links to see them here"),
-              # the cached list is shared by everyone signed in, so what a viewer may not see (eg. an author they silenced) is checked when it is shown
-              check_object_boundary: {:signed_in, [:see, :read]}
-              # hide_filters: true
-            ] ++ media_feed_assigns
-        },
-        local_media: %{
-          name: l("Local Media"),
-          built_in: true,
-          description: l("All media shared on the local instance"),
-          # TODO: move this preset to `bonfire_files`' config, beside the `media_types` field it filters by
-          # a map for the same reason as `research` above
-          filters: %{
-            origin: :local,
-            media_types: ["*"]
-          },
-          icon: "ph:file-duotone",
-          assigns: media_feed_assigns
         }
+        # the media presets (`research`, `images`, `videos`, `audio`, `documents`, `trending_links`, `local_media`) are declared in `bonfire_files`' config, which merges them into this list
       ]
 
     feed_default_include = [

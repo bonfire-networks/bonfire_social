@@ -196,7 +196,7 @@ defmodule Bonfire.Social.Threads do
     |> maybe_replyable(user, attrs)
   end
 
-  defp maybe_replyable(id, user, attrs \\ nil) do
+  defp maybe_replyable(id, user, attrs) do
     if is_binary(id) and id != "" do
       case load_replyable(user, id) do
         %{replied: %{thread_id: thread_id}} = reply
@@ -704,21 +704,6 @@ defmodule Bonfire.Social.Threads do
   end
 
   @doc """
-  Lists participants of a thread or individual object.
-
-  ## Parameters
-
-  - `activity_or_object`: The activity or object to list participants for
-  - `thread_or_object_id`: Optional thread or object ID
-  - `opts`: Additional options
-
-  ## Examples
-
-      iex> list_participants(activity, "thread_123", limit: 10)
-      [%{id: "user1", ...}, %{id: "user2", ...}]
-  """
-
-  @doc """
   Batch-loads participants for multiple threads in a single query,
   returning a map of `%{thread_id => [participant_subjects]}`.
   """
@@ -839,6 +824,20 @@ defmodule Bonfire.Social.Threads do
 
   def participants_names(_, _), do: ""
 
+  @doc """
+  Lists participants of a thread or individual object.
+
+  ## Parameters
+
+  - `activity_or_object`: The activity or object to list participants for
+  - `thread_or_object_id`: Optional thread or object ID
+  - `opts`: Additional options
+
+  ## Examples
+
+      iex> list_participants(activity, "thread_123", limit: 10)
+      [%{id: "user1", ...}, %{id: "user2", ...}]
+  """
   def list_participants(activity_or_object, thread_or_object_id \\ nil, opts \\ []) do
     opts = to_options(opts)
     current_user = current_user(opts)
@@ -1057,8 +1056,8 @@ defmodule Bonfire.Social.Threads do
 
   defp fetch_participants_for_threads(_, _), do: []
 
-  @doc "List unique subjects who posted in a thread, with character and profile preloaded."
-  defp fetch_participants(thread_id, opts \\ [])
+  # List unique subjects who posted in a thread, with character and profile preloaded.
+  # defp fetch_participants(thread_id, opts)
 
   defp fetch_participants(thread_ids, opts)
        when is_binary(thread_ids) or
@@ -1095,7 +1094,8 @@ defmodule Bonfire.Social.Threads do
     Enum.map(rows, &e(&1, :activity, :subject, nil))
   end
 
-  defp fetch_participants(_, _), do: []
+  # TODO: never used, the only caller passes a non-empty list
+  # defp fetch_participants(_, _), do: []
 
   @doc """
   Counts participants in a thread.
@@ -1843,7 +1843,7 @@ defmodule Bonfire.Social.Threads do
     ~> Bonfire.Social.Seen.mark_seen(opts, ...)
   end
 
-  defp maybe_max_depth(query, max_depth, include_path_ids, include_descendants_of \\ nil)
+  # defp maybe_max_depth(query, max_depth, include_path_ids, include_descendants_of)
 
   defp maybe_max_depth(query, max_depth, include_path_ids, {reply_id, depth})
        when is_integer(max_depth) and is_binary(reply_id) and is_integer(depth) do
@@ -2107,17 +2107,18 @@ defmodule Bonfire.Social.Threads do
     # |> debug("custom_nodes_sorter_latest_reply")
   end
 
-  defp custom_nodes_sorter_pin(nodes, opts) do
-    # WIP: pins should always be at the top
-    order = opts[:sort_order] == :desc
-
-    nodes
-    |> Enum.map(fn
-      %{pinned: %{id: _}} -> order
-      %{pinned: _} -> !order
-      _ -> nil
-    end)
-  end
+  # TODO: unused, its only reference is the commented-out `sort_by_key_fun: &custom_nodes_sorter_pin/2` (WIP: pins should always be at the top)
+  # defp custom_nodes_sorter_pin(nodes, opts) do
+  #   # WIP: pins should always be at the top
+  #   order = opts[:sort_order] == :desc
+  #
+  #   nodes
+  #   |> Enum.map(fn
+  #     %{pinned: %{id: _}} -> order
+  #     %{pinned: _} -> !order
+  #     _ -> nil
+  #   end)
+  # end
 
   defp custom_nodes_sorter_reply_count(nodes, _opts) do
     Enum.map(nodes, fn

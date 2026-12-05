@@ -294,11 +294,15 @@ defmodule Bonfire.Social.Fake do
         create_media_content(user, other_user, i, :audio_standalone, :audio_post)
 
       :research ->
-        {:ok, media} =
-          Bonfire.OpenScience.APIs.fetch_and_publish_work(
-            user,
-            "https://doi.org/10.1080/1047840X.2012.720832"
-          )
+        url = "https://doi.org/10.1080/1047840X.2012.720832"
+
+        # via maybe_apply, as `bonfire_open_science` depends on `bonfire_social`. What it returns depends on whether the media was just created (the publish result) or already existed (the media), so the media is looked up by its url rather than taken from the result
+        Bonfire.Common.Utils.maybe_apply(Bonfire.OpenScience, :maybe_fetch_and_save_work, [
+          user,
+          url
+        ])
+
+        {:ok, media} = Bonfire.Common.Utils.maybe_apply(Bonfire.Files.Media, :get_by_url, [url])
 
         {media, nil}
 
@@ -479,8 +483,8 @@ defmodule Bonfire.Social.Fake do
          user,
          other_user,
          i,
-         standalone_type \\ :image_standalone,
-         post_type \\ :image_post
+         standalone_type,
+         post_type
        ) do
     # first create a Media as object
     create_test_content(standalone_type, user, other_user, i)

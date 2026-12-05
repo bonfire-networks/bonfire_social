@@ -2690,28 +2690,29 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
+  # TODO: unused, its only callers are commented-out `|> ensure_completeness!(...)` lines (a testing aid to flag activities whose subject or creator profile and character weren't preloaded)
   # NOTE: only for testing purposes, should be able to remove once preloads are all working
-  defp ensure_completeness!(data, type, opts) do
-    if opts[:preload] != [] do
-      if not is_map(data) do
-        err(data, "#{type}'s data is invalid")
-        data
-      else
-        # If subject has minimal data, check if profile and character are missing
-        if !e(data, :profile, nil) || !e(data, :character, nil) do
-          # We could preload here to ensure at least the character and profile are loaded, but that would cause n+1 queries, so we raise instead, to reveal the issue in dev/test so that the data can be preloaded in activity_preloads instead
-          # repo().maybe_preload(subject_data, [:character, profile: :icon])
-          err(data, "#{type}'s profile or character are not loaded")
-          data
-        else
-          # Subject already has complete data
-          data
-        end
-      end
-    else
-      data
-    end
-  end
+  # defp ensure_completeness!(data, type, opts) do
+  #   if opts[:preload] != [] do
+  #     if not is_map(data) do
+  #       err(data, "#{type}'s data is invalid")
+  #       data
+  #     else
+  #       # If subject has minimal data, check if profile and character are missing
+  #       if !e(data, :profile, nil) || !e(data, :character, nil) do
+  #         # We could preload here to ensure at least the character and profile are loaded, but that would cause n+1 queries, so we raise instead, to reveal the issue in dev/test so that the data can be preloaded in activity_preloads instead
+  #         # repo().maybe_preload(subject_data, [:character, profile: :icon])
+  #         err(data, "#{type}'s profile or character are not loaded")
+  #         data
+  #       else
+  #         # Subject already has complete data
+  #         data
+  #       end
+  #     end
+  #   else
+  #     data
+  #   end
+  # end
 
   def find_subject(opts) do
     find_subject(e(opts, :activity, nil), opts)
@@ -2869,15 +2870,6 @@ defmodule Bonfire.Social.Activities do
   def verb_slug(slug) when is_atom(slug) and not is_nil(slug), do: slug
   def verb_slug(_), do: nil
 
-  # @decorate time()
-  @doc """
-  Optionally modifies the verb based on activity context.
-
-  ## Examples
-
-      iex> verb_maybe_modify("Create", %{object: %{post_content: %{id: 1}}})
-      "Write"
-  """
   @doc """
   What kind of thing an activity was for the person being told about it: `:reply`, `:respond`, `:write`, `:mention`, `:message`, `:follow_request`, `:join_request`, `:quote_request`, or whatever verb it was stored as.
 
@@ -3224,6 +3216,15 @@ defmodule Bonfire.Social.Activities do
   """
   def experience_display_names(), do: Config.get([__MODULE__, :experience_display_names], %{})
 
+  # @decorate time()
+  @doc """
+  Optionally modifies the verb based on activity context.
+
+  ## Examples
+
+      iex> verb_maybe_modify("Create", %{object: %{post_content: %{id: 1}}})
+      "Write"
+  """
   def verb_maybe_modify(verb, activity \\ nil)
 
   # FIXME: temporary as we may later request other things
@@ -3668,21 +3669,22 @@ defmodule Bonfire.Social.Activities do
     order_by(query, [], desc: selected_as(:object_count), desc: selected_as(:newest_activity_id))
   end
 
-  def query_order(query, :popularity_score, :asc, :newest_activity_id, _with_pins?) do
-    # For media-aggregated queries (trending links) - always uses newest_activity_id
-    order_by(query, [],
-      asc: selected_as(:popularity_score),
-      asc: selected_as(:newest_activity_id)
-    )
-  end
-
-  def query_order(query, :popularity_score, _sort_order, :newest_activity_id, _with_pins?) do
-    # For media-aggregated queries (trending links) - always uses newest_activity_id
-    order_by(query, [],
-      desc: selected_as(:popularity_score),
-      desc: selected_as(:newest_activity_id)
-    )
-  end
+  # TODO: these two clauses are shadowed by the `:popularity_score` clause above, which matches first, so they can never run; media orders popularity itself in `Bonfire.Social.Media`
+  # def query_order(query, :popularity_score, :asc, :newest_activity_id, _with_pins?) do
+  #   # For media-aggregated queries (trending links) - always uses newest_activity_id
+  #   order_by(query, [],
+  #     asc: selected_as(:popularity_score),
+  #     asc: selected_as(:newest_activity_id)
+  #   )
+  # end
+  #
+  # def query_order(query, :popularity_score, _sort_order, :newest_activity_id, _with_pins?) do
+  #   # For media-aggregated queries (trending links) - always uses newest_activity_id
+  #   order_by(query, [],
+  #     desc: selected_as(:popularity_score),
+  #     desc: selected_as(:newest_activity_id)
+  #   )
+  # end
 
   def query_order(query, _, sort_order, _fallback_sort_field, true = _with_pins) do
     if sort_order == :asc do

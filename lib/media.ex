@@ -12,8 +12,6 @@ defmodule Bonfire.Social.Media do
   import Ecto.Query
   import Bonfire.Common.Config, only: [repo: 0]
 
-  alias Bonfire.Files.Media
-
   @default_limit 5
   @default_time_limit 7
   @media_metric_sorts [
@@ -127,6 +125,11 @@ defmodule Bonfire.Social.Media do
   - `:paginate` - Standard Bonfire pagination options (after, before, limit)
   """
   def list_trending_paginated(opts \\ []) do
+    # no media without `bonfire_files`, so nothing is trending
+    if files_queries(), do: do_list_trending_paginated(opts), else: %{edges: [], page_info: %{}}
+  end
+
+  defp do_list_trending_paginated(opts) do
     {filters, opts} = Keyword.pop(opts, :filters, %{})
 
     opts =
@@ -164,6 +167,17 @@ defmodule Bonfire.Social.Media do
   Only calculates expensive engagement metrics when needed for sorting.
   """
   def build_media_aggregated_query(qualifying_activities_query, filters, opts) do
+    # the media queries are `bonfire_files`', an optional dependency here: without it there are no media to aggregate
+    case files_queries() do
+      nil ->
+        nil
+
+      queries ->
+        do_build_media_aggregated_query(queries, qualifying_activities_query, filters, opts)
+    end
+  end
+
+  defp do_build_media_aggregated_query(queries, qualifying_activities_query, filters, opts) do
     sort_by = filters[:sort_by] || opts[:sort_by]
     sort_order = filters[:sort_order] || opts[:sort_order]
 
@@ -187,26 +201,8 @@ defmodule Bonfire.Social.Media do
       |> debug("qualifying_activities_query")
 
     # Start from Media table and join the qualifying activities, each with the media it reaches
-    from(media in Bonfire.Files.Media,
-      as: :main_object,
-      inner_join: per_media_subquery in subquery(with_media_ids(qualifying_activities_query)),
-      as: :per_media_subquery,
-      on: per_media_subquery.media_id == media.id,
-      # Group by media path (URL) and id
-      group_by: [media.path, media.id],
-      # Select into Media struct with virtual fields
-      select: %{
-        media
-        | # Virtual fields - always include these for display/postload
-          object_count:
-            selected_as(count(per_media_subquery.object_id, :distinct), :object_count),
-          newest_activity_id: selected_as(max(per_media_subquery.id), :newest_activity_id)
-
-          #  Do we need these? should at least have a limit on the array size:
-          # activity_ids: fragment("array_agg(DISTINCT ?)", activity.id), 
-          # sharer_ids: fragment("array_agg(DISTINCT ?)", a.subject_id)
-      }
-    )
+    queries.aggregated_by_activities(qualifying_activities_query)
+    #  the media's virtual fields are selected by the query itself, the metrics are added below only for the sorts that need them
     # |> Activities.activity_preloads(
     #     opts[:preload],
     #     opts
@@ -305,6 +301,7 @@ defmodule Bonfire.Social.Media do
     sort_by = filters[:sort_by] || opts[:sort_by]
 
     with true <- sort_by in [nil, :date_created],
+         queries when not is_nil(queries) <- files_queries(),
          [_ | _] = conditions <- media_filter_conditions(filters) do
       pagination = repo().pagination_opts(opts)
       order = if (filters[:sort_order] || opts[:sort_order]) == :asc, do: :asc, else: :desc
@@ -320,31 +317,16 @@ defmodule Bonfire.Social.Media do
 
       condition = Enum.reduce(conditions, fn condition, acc -> dynamic(^acc and ^condition) end)
 
-      from(media in Bonfire.Files.Media,
-        as: :media,
-        where: ^condition,
-        select: media.id,
-        limit: ^limit
+      queries.candidate_ids(condition,
+        limit: limit,
+        offset: Keyword.get(query_opts, :offset, 0),
+        order: scan_order,
+        after_id: cursor_id
       )
-      |> then(fn query ->
-        case Keyword.get(query_opts, :offset, 0) do
-          0 -> query
-          offset -> offset(query, ^offset)
-        end
-      end)
-      |> order_by([media: media], [{^scan_order, media.id}])
-      |> candidates_beyond_cursor(scan_order, cursor_id)
     else
       _ -> nil
     end
   end
-
-  defp candidates_beyond_cursor(query, _scan_order, nil), do: query
-
-  defp candidates_beyond_cursor(query, :desc, id),
-    do: where(query, [media: media], media.id < ^id)
-
-  defp candidates_beyond_cursor(query, :asc, id), do: where(query, [media: media], media.id > ^id)
 
   defp flip_order(:asc), do: :desc
   defp flip_order(:desc), do: :asc
@@ -404,32 +386,8 @@ defmodule Bonfire.Social.Media do
   defp metric_field(:last_used), do: :newest_activity_id
   defp metric_field(sort_by), do: sort_by
 
-  # An activity reaches media in two ways: its object has them attached (a `Bonfire.Files` row keyed by the object, pointing to the media), or its object is the media. One arm per way, each an equality join that an index serves, instead of one join with an OR across both tables, which no index can serve (Postgres then merge-joined every media row once per activity). The second arm keeps only media attached somewhere, as the OR join did, which required a `Bonfire.Files` row for every media.
-  defp with_media_ids(qualifying_activities_query) do
-    qualifying = subquery(qualifying_activities_query)
-
-    via_attachment =
-      from(per_activity in qualifying,
-        inner_join: files in Bonfire.Files,
-        on: files.id == per_activity.id,
-        select: merge(per_activity, %{media_id: files.media_id})
-      )
-
-    from(per_activity in qualifying,
-      inner_join: media in Bonfire.Files.Media,
-      as: :media_itself,
-      on: media.id == per_activity.id,
-      where:
-        exists(
-          from(files in Bonfire.Files,
-            where: files.media_id == parent_as(:media_itself).id,
-            select: 1
-          )
-        ),
-      select: merge(per_activity, %{media_id: media.id})
-    )
-    |> union_all(^via_attachment)
-  end
+  # the media queries are `bonfire_files`' (`Bonfire.Files.Media.Queries`), an optional dependency here: `nil` without it
+  defp files_queries, do: maybe_module(Bonfire.Files.Media.Queries)
 
   #   defp raise_debug_query(query) do
   #     query
@@ -440,20 +398,21 @@ defmodule Bonfire.Social.Media do
   #     raise "Debugging query ^"
   # end
 
+  # TODO: unused, its only caller is the commented-out `apply_media_filters` line in the trending media query, so the media type filters are not applied there
   # the media filters are `bonfire_files`' (`Bonfire.Files.FeedFilters`), an optional dependency here, so without it trending is simply unfiltered by media type
-  defp apply_media_filters(query, filters, opts) do
-    Enum.reduce([:media_types, :exclude_media_types], query, fn key, query ->
-      case filters[key] do
-        nil ->
-          query
-
-        types ->
-          maybe_apply(Bonfire.Files.FeedFilters, :maybe_filter, [query, {key, types}, opts],
-            fallback_return: query
-          )
-      end
-    end)
-  end
+  # defp apply_media_filters(query, filters, opts) do
+  #   Enum.reduce([:media_types, :exclude_media_types], query, fn key, query ->
+  #     case filters[key] do
+  #       nil ->
+  #         query
+  #
+  #       types ->
+  #         maybe_apply(Bonfire.Files.FeedFilters, :maybe_filter, [query, {key, types}, opts],
+  #           fallback_return: query
+  #         )
+  #     end
+  #   end)
+  # end
 
   defp maybe_preload_and_select_boosts_metric(query, false), do: query
 

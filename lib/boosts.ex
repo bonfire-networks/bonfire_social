@@ -190,7 +190,7 @@ defmodule Bonfire.Social.Boosts do
     end
   end
 
-  defp do_boost(%{} = booster, %{} = boosted, opts \\ []) do
+  defp do_boost(%{} = booster, %{} = boosted, opts) do
     # Use "public_remote" boundary for federated boosts
     boundary =
       if e(opts, :local, true) != false,
@@ -368,9 +368,10 @@ defmodule Bonfire.Social.Boosts do
     query_base(filters, opts)
   end
 
-  defp create(booster, boosted, opts) do
-    Edges.insert(Boost, booster, :boost, boosted, opts)
-  end
+  # TODO: unused, a wrapper around `Edges.insert` that nothing calls
+  # defp create(booster, boosted, opts) do
+  #   Edges.insert(Boost, booster, :boost, boosted, opts)
+  # end
 
   @doc """
   Publishes a federated activity for a boost action.

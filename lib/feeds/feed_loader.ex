@@ -541,6 +541,16 @@ defmodule Bonfire.Social.FeedLoader do
     |> debug("m3")
   end
 
+  # TODO: optimise
+  defp merge_feed_filters(preset_filters, custom_filters, feed_filters) do
+    # Enums.merge_to_struct(FeedFilters, preset_filters, merge_feed_filters(custom_filters, feed_filters) |> debug("m1"))
+    Enums.merge_as_map(
+      preset_filters,
+      merge_feed_filters(custom_filters, feed_filters)
+    )
+    |> debug("m3")
+  end
+
   # `Ecto.Changeset.cast/4` takes no struct. Filters can be a `%FeedFilters{}`, also one with keys merged in that it doesn't have (eg. `:by`), which `Map.delete/2` handles where `Map.from_struct/1` would not; any other struct isn't filters
   defp filters_as_params(%{__struct__: FeedFilters} = filters),
     do: Map.delete(filters, :__struct__)
@@ -551,16 +561,6 @@ defmodule Bonfire.Social.FeedLoader do
   end
 
   defp filters_as_params(filters), do: filters
-
-  # TODO: optimise
-  defp merge_feed_filters(preset_filters, custom_filters, feed_filters) do
-    # Enums.merge_to_struct(FeedFilters, preset_filters, merge_feed_filters(custom_filters, feed_filters) |> debug("m1"))
-    Enums.merge_as_map(
-      preset_filters,
-      merge_feed_filters(custom_filters, feed_filters)
-    )
-    |> debug("m3")
-  end
 
   def skip_verbs_default,
     do:
@@ -718,13 +718,14 @@ defmodule Bonfire.Social.FeedLoader do
     feed_filtered_page(feed_ids, filters, opts)
   end
 
-  defp feed_filtered_page(:custom, filters, opts) do
-    # For custom feeds, directly use the filters without looking up presets
-    query_extras(filters, opts)
-    |> debug("feed query before pagination/boundaries")
-    |> paginate_and_boundarise_feed(filters, opts)
-    |> prepare_feed(filters, opts)
-  end
+  # TODO: delete, shadowed by the first `feed_filtered_page` clause (any atom feed name), so `:custom` goes through the named-feed lookup and then the `other` clause below, which builds the same query
+  # defp feed_filtered_page(:custom, filters, opts) do
+  #   # For custom feeds, directly use the filters without looking up presets
+  #   query_extras(filters, opts)
+  #   |> debug("feed query before pagination/boundaries")
+  #   |> paginate_and_boundarise_feed(filters, opts)
+  #   |> prepare_feed(filters, opts)
+  # end
 
   defp feed_filtered_page(other, filters, opts) do
     debug(other, "Not a DB-based feed to query, defaulting to explore? with any provided filters")
@@ -1539,7 +1540,7 @@ defmodule Bonfire.Social.FeedLoader do
   end
 
   # NOT boundarised!
-  defp do_query(filters \\ [], opts \\ [], query \\ nil)
+  # defp do_query(filters, opts, query)
 
   defp do_query(filters, opts, query) when is_list(filters) or is_map(filters) do
     (query || default_query(opts))
@@ -2750,7 +2751,7 @@ defmodule Bonfire.Social.FeedLoader do
     |> Enum.sort()
   end
 
-  defp preload_rules_from_filters(feed_filters, rules \\ preloads_from_filters_rules()) do
+  defp preload_rules_from_filters(feed_filters, rules) do
     Enum.filter(rules, fn {_name, %{match: rule_match}} ->
       matches_filter?(rule_match, feed_filters)
     end)

@@ -119,7 +119,7 @@ defmodule Bonfire.Social.Objects.Render do
     end
   end
 
-  defp replies_opts(opts \\ []) do
+  defp replies_opts(opts) do
     [
       #  NOTE: we only want to include public ones
       current_user: nil,
@@ -133,7 +133,7 @@ defmodule Bonfire.Social.Objects.Render do
     |> Keyword.merge(opts)
   end
 
-  defp recursive_replies(replies, render_as \\ :html, level \\ 0) do
+  defp recursive_replies(replies, render_as, level) do
     replies
     |> Enum.map(fn {reply, child_replies} ->
       render_recursive_replies(reply, child_replies, render_as, level)

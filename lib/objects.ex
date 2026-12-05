@@ -128,6 +128,8 @@ defmodule Bonfire.Social.Objects do
       {:ok, %{id: "123", activity: %{}}}
 
   """
+  def read(object_id_or_query, opts \\ [])
+
   def read(object_id, opts) when is_binary(object_id) do
     # |> debug
     opts =
@@ -148,7 +150,7 @@ defmodule Bonfire.Social.Objects do
     # |> debug("final object")
   end
 
-  def read(%Ecto.Query{} = query, opts \\ []) do
+  def read(%Ecto.Query{} = query, opts) do
     opts =
       to_options(opts)
       |> Keyword.put(:verbs, [:read])
@@ -539,7 +541,7 @@ defmodule Bonfire.Social.Objects do
         query
 
       ids ->
-        verb_ids = Bonfire.Social.Activities.verb_ids_in_families([:create, :reply])
+        verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
 
         query
         |> proload(activity: [object: {"object_", [:created]}])

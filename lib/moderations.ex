@@ -69,7 +69,6 @@ defmodule Bonfire.Social.Moderations do
     |> repo().insert()
   end
 
-  @doc "Whether `user`, one of ours, is acting on `object` hosted on another instance, whose authority on it is there: then what they do is sent there, and recorded here as `pending: true`. Both with their locality loaded."
   @doc "Who made the latest moderation record of `verb` (eg. `:lock`) on `object`: its subject's id, or `nil` when there is none (eg. a lock made before records)."
   def recorded_by(object, verb) do
     verb_id = Bonfire.Boundaries.Verbs.get_id!(verb)
@@ -103,6 +102,7 @@ defmodule Bonfire.Social.Moderations do
     end
   end
 
+  @doc "Whether `user`, one of ours, is acting on `object` hosted on another instance, whose authority on it is there: then what they do is sent there, and recorded here as `pending: true`. Both with their locality loaded."
   def moderating_elsewhere?(nil, _user), do: false
   def moderating_elsewhere?(_group, nil), do: false
 

@@ -983,7 +983,8 @@ defmodule Bonfire.Social.Feeds do
     # |> debug("final")
   end
 
-  def my_home_feed_ids(_, extra_feeds), do: extra_feeds
+  # TODO: shadowed by the clause above, which matches the same args
+  # def my_home_feed_ids(_, extra_feeds), do: extra_feeds
 
   @doc """
   The feeds whose arrivals are *delivered* to somebody: their notifications feed, and their inbox.
@@ -1261,17 +1262,15 @@ defmodule Bonfire.Social.Feeds do
     end
   end
 
-  @doc """
-  Creates an inbox or outbox for a character.
-
-  ## Examples
-
-      > Bonfire.Social.Feeds.create_box(:inbox, %Character{id: 1})
-      {:ok, box_id}
-
-      > Bonfire.Social.Feeds.create_box(:outbox, %Character{id: 2})
-      {:ok, box_id}
-  """
+  # Creates an inbox or outbox for a character.
+  #
+  # ## Examples
+  #
+  #     > Bonfire.Social.Feeds.create_box(:inbox, %Character{id: 1})
+  #     {:ok, box_id}
+  #
+  #     > Bonfire.Social.Feeds.create_box(:outbox, %Character{id: 2})
+  #     {:ok, box_id}
   defp create_box(type, %Character{id: _} = character) do
     # TODO: optimise using cast_assoc?
     with {:ok, %{id: feed_id} = _feed} <- create(),

@@ -368,7 +368,7 @@ defmodule Bonfire.Social.Pins do
     |> broadcast_change(scope || pinner, object)
   end
 
-  defp do_pin(pinner, %{} = pinned, opts \\ []) do
+  defp do_pin(pinner, %{} = pinned, opts) do
     skip_federation? = skip_federation?(pinned)
     # before `opts` is rebound below
     federate_as = federating_actor(pinner, opts)
@@ -616,10 +616,11 @@ defmodule Bonfire.Social.Pins do
     # |> maybe_load_pointer(opts[:load_pointer])
   end
 
-  defp maybe_load_pointer(data, true),
-    do: repo().maybe_preload(data, [edge: [:object]], skip_boundary_check: true)
-
-  defp maybe_load_pointer(data, _), do: data
+  # TODO: unused, its only caller is the commented-out `maybe_load_pointer(opts[:load_pointer])` line in `list_paginated`
+  # defp maybe_load_pointer(data, true),
+  #   do: repo().maybe_preload(data, [edge: [:object]], skip_boundary_check: true)
+  #
+  # defp maybe_load_pointer(data, _), do: data
 
   @doc """
   Lists pins for the current user.

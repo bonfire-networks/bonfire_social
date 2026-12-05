@@ -1257,7 +1257,6 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
       end
     end
 
-    @doc "Resolves an object's author: synchronously from a `:with_creator`-preloaded `created.creator`, else by loading the `created` mixin. Shared by every object type that has one (posts, polls)."
     @doc "An object's `post_content`: the preloaded one when there is one, else batched by Dataloader. Shared by posts and messages."
     def resolve_post_content(%{post_content: pc}, _args, _info)
         when is_struct(pc) and not is_struct(pc, Ecto.Association.NotLoaded),
@@ -1285,6 +1284,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     def resolve_loaded_media(parent, args, info),
       do: Helpers.dataloader(Needle.Pointer, :media).(parent, args, info)
 
+    @doc "Resolves an object's author: synchronously from a `:with_creator`-preloaded `created.creator`, else by loading the `created` mixin. Shared by every object type that has one (posts, polls)."
     def resolve_creator(object, _args, %{context: %{loader: loader}}) do
       case e(object, :created, :creator, nil) || e(object, :creator, nil) do
         creator
@@ -1787,7 +1787,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
 
     defp with_activity_tags(other), do: other
 
-    defp feed_paginate(feed_type \\ nil, feed, pagination_args) do
+    defp feed_paginate(feed_type, feed, pagination_args) do
       Pagination.connection_paginate(feed, pagination_args,
         item_prepare_fun:
           case feed_type do

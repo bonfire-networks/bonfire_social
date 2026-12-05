@@ -153,15 +153,16 @@ defmodule Bonfire.Social.Tags do
     nil
   end
 
-  defp tags_preloads(mentions, _preset_or_custom_boundary) do
-    # preset in ["public", "mentions"] # we want to mention local characters too if using the "local" preset
-    preload? = true
-
-    mentions
-    # preload `character.peered` so the "local" preset's `is_local?` filter classifies without an
-    # on-demand (raising) preload
-    |> if(preload?, do: repo().maybe_preload(..., character: [:peered]), else: ...)
-  end
+  # TODO: unused, nothing preloads the mentions' `character.peered` through it
+  # defp tags_preloads(mentions, _preset_or_custom_boundary) do
+  #   # preset in ["public", "mentions"] # we want to mention local characters too if using the "local" preset
+  #   preload? = true
+  #
+  #   mentions
+  #   # preload `character.peered` so the "local" preset's `is_local?` filter classifies without an
+  #   # on-demand (raising) preload
+  #   |> if(preload?, do: repo().maybe_preload(..., character: [:peered]), else: ...)
+  # end
 
   @doc """
   Attempts to auto-boost an object to categories, based on which ones a user has permission to publish to.

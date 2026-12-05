@@ -282,7 +282,7 @@ defmodule Bonfire.Social.Seen do
     query_base(filters, opts)
   end
 
-  defp create(subject, seen, opts \\ []) do
+  defp create(subject, seen, opts) do
     if opts[:upsert] do
       # Since ULID is used as the ID (encoding timestamp), and unique constraint prevents multiple seen edges per subject/object/table,
       # we must delete the previous seen edge before inserting a new one.
@@ -338,6 +338,6 @@ defmodule Bonfire.Social.Seen do
     if current_user = current_user(subject),
       do:
         repo().maybe_preload(current_user, :accounted)
-        |> current_account()
+        |> current_account_or_id()
   end
 end

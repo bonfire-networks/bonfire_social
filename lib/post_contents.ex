@@ -432,7 +432,7 @@ defmodule Bonfire.Social.PostContents do
     # |> nomalise_local_links(:html)
   end
 
-  @doc "Given post content attributes, prepares it for processing by just cleaning up the text and detecting languages."
+  # Given post content attributes, prepares it for processing by just cleaning up the text and detecting languages.
   defp only_prepare_content(attrs, creator, opts) do
     merge_with_body_or_nil(attrs, %{
       html_body: get_attr(attrs, :html_body) |> normalise_for_prepare(creator, opts, :html_body),
@@ -499,8 +499,8 @@ defmodule Bonfire.Social.PostContents do
   # `sanitise`: the kind `Text.maybe_sane_html/2` takes, chosen by an import source's admin for its articles' bodies (`:imported`, `:strict`, `:unsafe`); nil for anything else
   defp normalise_input(
          text,
-         do_not_strip_html? \\ false,
-         fix_wysiwyg_input \\ false,
+         do_not_strip_html?,
+         fix_wysiwyg_input,
          sanitise \\ nil
        )
 
@@ -830,11 +830,6 @@ defmodule Bonfire.Social.PostContents do
     end
   end
 
-  @doc """
-  Prepare an outgoing ActivityPub Note object for publishing.
-
-  Carries the post's own content only; callers add the object's media with `Bonfire.Files.ap_merge_media/2`.
-  """
   # mention links in the body point at the actor's id, or for one of our actors at its page here (`normalise_local_links` stores `/pub/person/x` as `/user/x`); other servers recognise a mention by its `url` (eg. `/@name` on Mastodon, where the id is `/users/name`), which for our actors is their id
   defp ap_mention_links(mentions) do
     base_url = URIs.base_url()
@@ -856,6 +851,11 @@ defmodule Bonfire.Social.PostContents do
     end
   end
 
+  @doc """
+  Prepare an outgoing ActivityPub Note object for publishing.
+
+  Carries the post's own content only; callers add the object's media with `Bonfire.Files.ap_merge_media/2`.
+  """
   def ap_prepare_object_note(subject, _verb, post, actor, mentions, context, reply_to) do
     content_format = editor_output_content_type(subject)
     stored_body = e(post, :post_content, :html_body, nil)

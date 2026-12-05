@@ -403,12 +403,13 @@ defmodule Bonfire.Social.FeedFilters do
 
   # Custom validators
 
-  defp validate_mutex(changeset, fields, opts) do
-    if Enum.any?(fields, &get_field(changeset, &1)) and
-         Enum.any?(fields, &get_field(changeset, &1)) do
-      add_error(changeset, hd(fields), opts[:message] || "mutually exclusive fields")
-    else
-      changeset
-    end
-  end
+  # TODO: unused, its only caller is the commented-out `validate_mutex([:exclude_replies, :only_replies], ...)` above (its condition also tests the same fields twice, so it would never tell two of them apart)
+  # defp validate_mutex(changeset, fields, opts) do
+  #   if Enum.any?(fields, &get_field(changeset, &1)) and
+  #        Enum.any?(fields, &get_field(changeset, &1)) do
+  #     add_error(changeset, hd(fields), opts[:message] || "mutually exclusive fields")
+  #   else
+  #     changeset
+  #   end
+  # end
 end

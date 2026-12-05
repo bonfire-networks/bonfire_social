@@ -420,20 +420,23 @@ defmodule Bonfire.Social do
     results
   end
 
+  def filter_by_keywords(edges_or_edge, replace_with \\ false, opts)
+
   def filter_by_keywords(%{edges: edges} = page, replace_with, opts) when is_list(edges) do
     Map.put(page, :edges, filter_by_keywords(edges, replace_with, opts))
   end
 
   # Both of the viewer's lists, hidden completely or behind a warning: what reads this (APIs, email, search, the messages list) can't show a warning, so a match on either is replaced (or, without `replace_with`, dropped)
-  def filter_by_keywords(edges_or_edge, replace_with \\ false, opts) do
+  def filter_by_keywords(edges_or_edge, replace_with, opts) do
     case Bonfire.Boundaries.BlockKeywords.block_keywords_lists(opts) do
       nil ->
         debug(opts, "no block_keywords_settings")
         edges_or_edge
 
-      [] ->
-        debug(opts, "empty block_keywords_settings")
-        edges_or_edge
+      # TODO: `block_keywords_lists/1` only returns `nil` or a map, never a list
+      # [] ->
+      #   debug(opts, "empty block_keywords_settings")
+      #   edges_or_edge
 
       patterns ->
         if is_list(edges_or_edge) do

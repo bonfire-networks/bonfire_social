@@ -71,6 +71,20 @@ defmodule Bonfire.Social.FeedsFilterCreatorsTest do
     refute in?(posts, their_post, me)
   end
 
+  test "exclude_creators drops that person's posts and keeps everyone else's", %{
+    me: me,
+    my_post: my_post,
+    their_post: their_post
+  } do
+    # control: the positive filter finds my post
+    assert in?(feed(me, %{activity_types: [:create], creators: [id(me)]}), my_post, me)
+
+    posts = feed(me, %{activity_types: [:create], exclude_creators: [id(me)]})
+
+    refute in?(posts, my_post, me)
+    assert in?(posts, their_post, me)
+  end
+
   # activity on that person's posts (a boost of one) may show there too, which is fine: what it leaves out is their replies, and anything about someone else's posts
   test "\"User posts\" shows that person's posts, not their replies", %{
     me: me,
