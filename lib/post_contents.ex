@@ -1089,6 +1089,9 @@ defmodule Bonfire.Social.PostContents do
     debug(activity_data, "ap_receive_update activity_data")
     debug(post_data, "ap_receive_update post_data")
 
+    # settings: `edit/4` reads the author's settings (eg. whether versioning is enabled for them)
+    creator = repo().maybe_preload(creator, :settings)
+
     attrs =
       ap_receive_attrs_prepare(creator, activity_data, post_data)
       |> debug("attrs from ap_receive_attrs_prepare")

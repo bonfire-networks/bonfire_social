@@ -115,26 +115,6 @@ defmodule Bonfire.Social.Flags do
   def by_flagger(%{} = subject),
     do: [subjects: subject] |> query(current_user: subject) |> repo().many()
 
-  @doc """
-  Retrieves flags of a specific flagged object.
-
-  ## Parameters
-
-  - `object`: The object to query flags for.
-
-  ## Returns
-
-  A list of flags for the given object.
-
-  ## Examples
-
-      iex> object = %Bonfire.Data.Social.Post{id: "post456"}
-      iex> Bonfire.Social.Flags.by_flagged(object)
-      [%Bonfire.Data.Social.Flag{}, ...]
-  """
-  def by_flagged(%{} = object),
-    do: [objects: object] |> query(current_user: object) |> repo().many()
-
   # def by_any(%User{}=user), do: repo().many(by_any_q(user))
 
   @doc """

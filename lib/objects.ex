@@ -263,19 +263,22 @@ defmodule Bonfire.Social.Objects do
   # TODO: does not take permissions into consideration
   def preload_creator(%Activity{} = activity, opts) do
     activity
-    |> repo().maybe_preload([:subject, object: [created: [creator: [:character]]]], opts)
+    |> repo().maybe_preload(
+      [:subject, object: [created: [creator: [character: [:peered]]]]],
+      opts
+    )
   end
 
   def preload_creator(%{created: _} = object, opts) do
     object
-    |> repo().maybe_preload([created: [creator: [:character]]], opts)
+    |> repo().maybe_preload([created: [creator: [character: [:peered]]]], opts)
   end
 
   def preload_creator(%{creator: _} = object, opts) do
     # objects with a direct `belongs_to(:creator)` (e.g. `Bonfire.Files.Media`,
     # which has no `created` mixin) still need `profile` for the name/avatar
     object
-    |> repo().maybe_preload([creator: [:character, profile: :icon]], opts)
+    |> repo().maybe_preload([creator: [character: [:peered], profile: :icon]], opts)
   end
 
   def preload_creator(%{activity: _} = object, opts) do
@@ -294,7 +297,7 @@ defmodule Bonfire.Social.Objects do
     # Preload all creator-related associations at once
     object
     |> repo().maybe_preload(
-      [activity: [:subject, object: [created: [creator: [:character]]]]],
+      [activity: [:subject, object: [created: [creator: [character: [:peered]]]]]],
       opts
     )
   end
@@ -1210,6 +1213,9 @@ defmodule Bonfire.Social.Objects do
 
   """
   def run_epic(type, options \\ [], on \\ :object) do
+    # settings: acts read the user's settings (eg. to check which modules are enabled for them)
+    options = repo().maybe_preload_in_opts(options, :current_user, :settings)
+
     Bonfire.Epics.run_epic(__MODULE__, type, Keyword.put(options, :on, on))
   end
 

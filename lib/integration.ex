@@ -319,10 +319,18 @@ defmodule Bonfire.Social do
 
   """
   def federating?(subject \\ nil) do
+    # a remote subject has no settings of its own: answer from the instance setting only
+    subject = if remote_subject?(subject), do: nil, else: subject
+
     if federate_activitypub = maybe_module(Bonfire.Federate.ActivityPub, subject),
       do: federate_activitypub.federating?(subject),
       else: false
   end
+
+  defp remote_subject?(%{character: %{peered: %{__struct__: Bonfire.Data.ActivityPub.Peered}}}),
+    do: true
+
+  defp remote_subject?(_), do: false
 
   @doc """
   Determines if the given thing is local to the current instance.

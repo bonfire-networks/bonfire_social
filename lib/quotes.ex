@@ -244,7 +244,8 @@ defmodule Bonfire.Social.Quotes do
               e(quote_post, :created, :creator, nil) ||
               e(request, :edge, :subject, :created, :creator_id, nil) ||
               e(quote_post, :created, :creator_id, nil))
-           |> repo().maybe_preload(character: [:peered])
+           # settings: `Bonfire.Tag.tag_something` reads them to check which modules are enabled for the author
+           |> repo().maybe_preload([:settings, character: [:peered]])
            |> info("determined_quote_post_author"),
          # asked before it is approved: only someone here has notifications to tell, and only an author who had to ask is told it was granted (one boundary query)
          author_to_tell? =

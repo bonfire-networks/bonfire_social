@@ -28,8 +28,6 @@ defmodule Bonfire.Social.MastoApiCase do
     import Plug.Conn
     import Phoenix.ConnTest
 
-    @endpoint Application.compile_env!(:bonfire, :endpoint_module)
-
     def masto_api_conn(conn \\ build_conn(), opts) do
       conn
       |> put_req_header("accept", "application/json")

@@ -314,6 +314,21 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
       assert get_in(result, [:data, "u0", "discoverable"]) == false
       assert get_in(result, [:data, "u1", "discoverable"]) == true
 
+      # `indexable` is read from the same batched settings: a user who switched search indexing off reads false
+      Bonfire.Common.Settings.put([Bonfire.Search.Indexer, :modularity], :disabled,
+        current_user: hidden
+      )
+
+      # search indexing may be off on the instance by default, so one user switches it on to tell the two apart
+      Bonfire.Common.Settings.put([Bonfire.Search.Indexer, :modularity], :enabled,
+        current_user: hd(shown)
+      )
+
+      indexable = queries([hidden | shown], "id __typename indexable", viewer)
+      assert get_in(indexable, [:data, "u0", "__typename"]) == "User"
+      assert get_in(indexable, [:data, "u0", "indexable"]) == false
+      assert get_in(indexable, [:data, "u1", "indexable"]) == true
+
       extra = fn users ->
         queries(users, "id", viewer)
 
