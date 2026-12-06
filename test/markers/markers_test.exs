@@ -42,7 +42,11 @@ defmodule Bonfire.Social.MarkersTest do
     {:ok, _} = Bonfire.Social.Graph.Follows.follow(alice, poster)
     post = Bonfire.Posts.Fake.fake_post!(poster, "public")
 
-    alice_bare = Bonfire.Common.Repo.get!(Bonfire.Data.Identity.User, alice.id)
+    # settings loaded, so it's the missing account that gets flagged, not the missing settings
+    alice_bare =
+      Bonfire.Common.Repo.get!(Bonfire.Data.Identity.User, alice.id)
+      |> Bonfire.Common.Repo.preload(:settings)
+
     refute Bonfire.Common.Utils.current_account(alice_bare)
 
     assert_raise RuntimeError, ~r/preload the account/, fn ->

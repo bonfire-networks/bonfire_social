@@ -2480,11 +2480,11 @@ defmodule Bonfire.Social.FeedLoader do
       iex> preset_feed_filters("unknown_feed", [])
       {:error, :not_found}
 
-      # 4: Preset feed with parameterized filters
-      iex> {:ok, %{activity_types: [:like], subjects: [%{id: "alice"}]}} = preset_feed_filters(:likes, current_user: %{id: "alice"})
+      # 4: Preset feed with parameterized filters (`settings: nil` is a user with no settings stored yet)
+      iex> {:ok, %{activity_types: [:like], subjects: [%{id: "alice"}]}} = preset_feed_filters(:likes, current_user: %{id: "alice", settings: nil})
 
       # 5: Feed with `current_user_required` should check for current user
-      iex> {:ok, %{activity_types: [:flag]}} = preset_feed_filters(:my_flags, current_user: %{id: "alice"})
+      iex> {:ok, %{activity_types: [:flag]}} = preset_feed_filters(:my_flags, current_user: %{id: "alice", settings: nil})
 
       # 6: Feed with `current_user_required` and no current user
       iex> preset_feed_filters(:my_flags, [])

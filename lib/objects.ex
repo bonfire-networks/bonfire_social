@@ -253,6 +253,8 @@ defmodule Bonfire.Social.Objects do
   @doc """
   Preloads the creator for an object.
 
+  With `creator_settings: true` it also loads a local creator's `settings`, for a caller that reads them (eg. an incoming interaction asking whether the local creator federates). A remote creator's are left unloaded: `Bonfire.Social.federating?/1` doesn't read them.
+
   ## Examples
 
       iex> preload_creator(%Object{})
@@ -265,20 +267,26 @@ defmodule Bonfire.Social.Objects do
     activity
     |> repo().maybe_preload(
       [:subject, object: [created: [creator: [character: [:peered]]]]],
-      opts
+      preload_opts(opts)
     )
+    |> maybe_local_creator_settings([:object, :created, :creator], opts)
   end
 
   def preload_creator(%{created: _} = object, opts) do
     object
-    |> repo().maybe_preload([created: [creator: [character: [:peered]]]], opts)
+    |> repo().maybe_preload([created: [creator: [character: [:peered]]]], preload_opts(opts))
+    |> maybe_local_creator_settings([:created, :creator], opts)
   end
 
   def preload_creator(%{creator: _} = object, opts) do
     # objects with a direct `belongs_to(:creator)` (e.g. `Bonfire.Files.Media`,
     # which has no `created` mixin) still need `profile` for the name/avatar
     object
-    |> repo().maybe_preload([creator: [character: [:peered], profile: :icon]], opts)
+    |> repo().maybe_preload(
+      [creator: [character: [:peered], profile: :icon]],
+      preload_opts(opts)
+    )
+    |> maybe_local_creator_settings([:creator], opts)
   end
 
   def preload_creator(%{activity: _} = object, opts) do
@@ -298,14 +306,46 @@ defmodule Bonfire.Social.Objects do
     object
     |> repo().maybe_preload(
       [activity: [:subject, object: [created: [creator: [character: [:peered]]]]]],
-      opts
+      preload_opts(opts)
     )
+    |> maybe_local_creator_settings([:activity, :object, :created, :creator], opts)
   end
 
   def preload_creator(object, _opts) do
     warn(object, "unrecognised object, skipping creator preload")
     object
   end
+
+  defp preload_opts(opts), do: Keyword.delete(opts, :creator_settings)
+
+  # with `creator_settings: true`, loads the settings of the creator found at `path`, if they're local (`peered` loaded as nil, so telling costs no query)
+  defp maybe_local_creator_settings(object, path, opts) do
+    if opts[:creator_settings],
+      do: update_loaded_at(object, path, &maybe_preload_local_settings/1),
+      else: object
+  end
+
+  defp maybe_preload_local_settings(%{character: %{peered: nil}} = creator),
+    do: repo().maybe_preload(creator, :settings)
+
+  defp maybe_preload_local_settings(creator), do: creator
+
+  # applies `fun` to what's at `path`, only through keys that are there and loaded
+  defp update_loaded_at(%{} = data, [key], fun) do
+    case data do
+      %{^key => %{} = value} -> Map.put(data, key, fun.(value))
+      _ -> data
+    end
+  end
+
+  defp update_loaded_at(%{} = data, [key | rest], fun) do
+    case data do
+      %{^key => %{} = inner} -> Map.put(data, key, update_loaded_at(inner, rest, fun))
+      _ -> data
+    end
+  end
+
+  defp update_loaded_at(data, _path, _fun), do: data
 
   @doc """
   Gets the creator of an object (if preloaded)

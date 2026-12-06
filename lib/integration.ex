@@ -259,6 +259,9 @@ defmodule Bonfire.Social do
   def maybe_federate(subject, verb, object, activity \\ nil, opts \\ []) do
     debug(subject, "subject")
 
+    # `federating?` reads a local subject's own settings; `prune`, since the subject can be an object with no settings (eg. a group or a thread)
+    subject = repo().maybe_preload(subject, :settings, prune: true)
+
     # cheap settings-level early exit only, because `Outgoing.maybe_federate` re-runs the full `federate_outgoing?` gate (incl. the actor-boundary check, which needs `:peered` preloaded) after preloading the subject, so checking it here too would both raise on unpreloaded subjects and duplicate the grants query
     outgoing =
       if federating?(subject) |> debug("federating?"),

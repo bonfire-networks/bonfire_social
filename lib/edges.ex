@@ -117,7 +117,10 @@ defmodule Bonfire.Social.Edges do
     object_creator =
       opts[:object_creator] ||
         (
-          object_with_creator = Objects.preload_creator(object)
+          # an incoming interaction (`local: false`) asks whether the creator federates, which reads their settings
+          object_with_creator =
+            Objects.preload_creator(object, creator_settings: opts[:local] == false)
+
           Objects.object_creator(object_with_creator)
         )
 

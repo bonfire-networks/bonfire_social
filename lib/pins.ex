@@ -376,7 +376,8 @@ defmodule Bonfire.Social.Pins do
     object_creator =
       opts[:object_creator] ||
         (
-          pinned = Objects.preload_creator(pinned)
+          # an incoming pin (`local: false`) asks whether the creator federates, which reads their settings
+          pinned = Objects.preload_creator(pinned, creator_settings: opts[:local] == false)
           Objects.object_creator(pinned)
         )
 
