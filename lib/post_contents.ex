@@ -964,7 +964,13 @@ defmodule Bonfire.Social.PostContents do
     ap_receive_activity(creator, activity_data, post_data)
   end
 
-  def ap_receive_attrs_prepare(_creator, activity_data, post_data, direct_recipients \\ []) do
+  def ap_receive_attrs_prepare(
+        _creator,
+        activity_data,
+        post_data,
+        direct_recipients \\ [],
+        reply_to_title \\ nil
+      ) do
     tags =
       (List.wrap(activity_data["tag"]) ++
          List.wrap(post_data["tag"]))
@@ -1040,7 +1046,7 @@ defmodule Bonfire.Social.PostContents do
       # Add quote tags here
       tags: quote_tags,
       post_content: %{
-        name: post_data["name"],
+        name: unless_repeating_title(post_data["name"], reply_to_title),
         summary: unless_repeating(post_data["summary"], post_data["name"], post_data["content"]),
         html_body: post_data["content"]
       },
@@ -1102,6 +1108,33 @@ defmodule Bonfire.Social.PostContents do
       {:ok, attrs, edited}
       |> debug("final result from ap_receive_update")
     end
+  end
+
+  @doc """
+  An incoming reply's `name`, unless it only repeats the title of what it replies to. NodeBB puts the topic's title as `name` on every reply, so shown under the reply it says the thread's title again. A leading "Re: " and surrounding whitespace are ignored when comparing.
+
+      iex> Bonfire.Social.PostContents.unless_repeating_title("Cant edit posts", "Cant edit posts")
+      nil
+      iex> Bonfire.Social.PostContents.unless_repeating_title("Re: Cant edit posts ", "Cant edit posts")
+      nil
+      iex> Bonfire.Social.PostContents.unless_repeating_title("Another title", "Cant edit posts")
+      "Another title"
+      iex> Bonfire.Social.PostContents.unless_repeating_title("Cant edit posts", nil)
+      "Cant edit posts"
+  """
+  def unless_repeating_title(name, reply_to_title) when is_binary(name) and is_binary(reply_to_title) do
+    if comparable_title(name) != "" and comparable_title(name) == comparable_title(reply_to_title),
+      do: nil,
+      else: name
+  end
+
+  def unless_repeating_title(name, _reply_to_title), do: name
+
+  defp comparable_title(title) do
+    title
+    |> String.trim()
+    |> String.replace(~r/^re:\s*/i, "")
+    |> String.trim()
   end
 
   @doc """
