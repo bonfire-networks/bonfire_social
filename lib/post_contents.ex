@@ -1122,7 +1122,8 @@ defmodule Bonfire.Social.PostContents do
       iex> Bonfire.Social.PostContents.unless_repeating_title("Cant edit posts", nil)
       "Cant edit posts"
   """
-  def unless_repeating_title(name, reply_to_title) when is_binary(name) and is_binary(reply_to_title) do
+  def unless_repeating_title(name, reply_to_title)
+      when is_binary(name) and is_binary(reply_to_title) do
     if comparable_title(name) != "" and comparable_title(name) == comparable_title(reply_to_title),
       do: nil,
       else: name
