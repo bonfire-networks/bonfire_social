@@ -133,7 +133,7 @@ msgstr ""
 msgid "Boosts"
 msgstr ""
 
-#: lib/post_contents.ex:1155
+#: lib/post_contents.ex:1156
 #, elixir-autogen, elixir-format
 msgid "Characters cut off a repeated summary"
 msgstr ""
@@ -388,7 +388,7 @@ msgstr ""
 msgid "Hidden by a moderator"
 msgstr ""
 
-#: lib/post_contents.ex:1157
+#: lib/post_contents.ex:1158
 #, elixir-autogen, elixir-format
 msgid "How many characters to take off the end of an incoming summary (where it was cut short, eg. `...`) before checking whether it only repeats the start of the post's title or body."
 msgstr ""
