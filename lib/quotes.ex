@@ -218,7 +218,7 @@ defmodule Bonfire.Social.Quotes do
     # info(opts, "opts")
 
     with {:ok, %{edge: %{object: quoted_object, subject: quote_post}} = request} <-
-           Requests.accept(request, opts) |> info("accepted_quote on #{repo()}"),
+           Requests.mark_accepted(request, opts) |> info("accepted_quote on #{repo()}"),
          # preload locality so `canonical_url(quoted_object)` below classifies without an
          # on-demand raise (quoted objects can be posts etc — pruned to what the schema has)
          quoted_object =
@@ -584,7 +584,7 @@ defmodule Bonfire.Social.Quotes do
     # `verb:` picks how the rejection federates (`:delete` deletes the QuoteAuthorization instead of sending a Reject), and is not passed on, where it would mean a boundary verb or override the `:update` below
     {reject_verb, opts} = Keyword.pop(opts, :verb)
 
-    with {:ok, request} <- Requests.ignore(request, opts) |> info("ignored_quote_request"),
+    with {:ok, request} <- Requests.mark_ignored(request, opts) |> info("ignored_quote_request"),
          {:ok, quote_object} <-
            update_quote_remove(quote_object, quoted_object) |> info("removed_quote_tag"),
          {:ok, _} <-

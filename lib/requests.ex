@@ -8,6 +8,8 @@ defmodule Bonfire.Social.Requests do
   # alias Bonfire.Me.Characters
   # alias Bonfire.Me.Users
 
+  alias Bonfire.Common.Config
+  alias Bonfire.Common.Types
   alias Bonfire.Social.Activities
   alias Bonfire.Social.Edges
   # alias Bonfire.Social.FeedActivities
@@ -83,7 +85,7 @@ defmodule Bonfire.Social.Requests do
 
     repo().transact_with(fn ->
       with {:ok, %{edge: %{object: _, subject: _}} = request} <-
-             accept(request, opts)
+             mark_accepted(request, opts)
              # preload the subject's `character.peered` so the outgoing `is_local?` check in
              # `ap_publish_activity` classifies the actor without an on-demand preload
              |> repo().maybe_preload(edge: [:object, subject: [character: [:peered]]])
@@ -100,14 +102,101 @@ defmodule Bonfire.Social.Requests do
   end
 
   @doc """
-  Accepts a request.
+  Accepts a request, as the extension that decides what it asked for does. A kind of request no enabled extension decides is refused, and stays pending.
+
+  What a request asked for is its edge's `table_id`, matched against the deciders that extensions declare under `Bonfire.Social.Requests` `deciders` in their runtime config, each a keyword list named after the extension:
+  - `types`: what the edge's `table_id` is when it asks for what the extension decides, as a schema (a follow request's edge is the `Follow` table) or a verb slug (a join or quote request's edge is that verb)
+  - `module`, `accept`, `decline`: the functions that decide, called `fun(request, opts)`, or `fun(decider, request, opts)` with `decider_first: true`. Without `decline` the request is only marked ignored
+  - `hands_on`: what the functions answer when the request is not one they decide, so the next one is asked (a join request is for an event or for a group)
+  - `priority`: the order of deciders of the same type, lowest first, 0 by default
+
+  Costs one config read, and a verb lookup per declared type, for each decision, which a person makes by hand.
 
   ## Examples
 
-      iex> accept(request, opts)
+      iex> accept(request_or_id, current_user: me)
+      {:ok, accepted}
+  """
+  def accept(request, opts), do: decide(:accept, request, opts)
+
+  @doc """
+  Declines a request, as the extension that decides what it asked for does (declared as in `accept/2`). A kind of request no extension declares is only marked ignored (`mark_ignored/2`), which tells the requester nothing.
+
+  ## Examples
+
+      iex> ignore(request_or_id, current_user: me)
       {:ok, request}
   """
-  def accept(request, opts) do
+  def ignore(request, opts), do: decide(:decline, request, opts)
+
+  # the request is loaded once, through the permission-checked fetch, then passed on as a struct so nothing downstream loads it again
+  defp decide(action, request, opts) do
+    with {:ok, request} <- requested(request, opts) do
+      table_id = e(edge(request), :table_id, nil)
+
+      case table_id && deciders_for(table_id, action) do
+        [_ | _] = deciders ->
+          decide_with(deciders, action, request, opts) ||
+            error(
+              request,
+              l("The extension that decides this kind of request is not enabled")
+            )
+
+        _ when action == :accept ->
+          error(
+            table_id,
+            l("Sorry, this is not a kind of request that enabled extensions know how to accept")
+          )
+
+        _ ->
+          mark_ignored(request, opts)
+      end
+    end
+  end
+
+  defp deciders_for(table_id, action) do
+    Config.get([__MODULE__, :deciders], [])
+    |> Enum.map(fn {_extension, decider} -> decider end)
+    |> Enum.filter(fn decider ->
+      Keyword.has_key?(decider, action) and
+        table_id in Enum.map(List.wrap(decider[:types]), &request_table_id/1)
+    end)
+    |> Enum.sort_by(&Keyword.get(&1, :priority, 0))
+  end
+
+  defp request_table_id(type) do
+    if String.starts_with?(Atom.to_string(type), "Elixir."),
+      do: Types.table_id(type),
+      else: Bonfire.Boundaries.Verbs.get_id!(type)
+  end
+
+  # `nil` when no decider answered: its extension is not enabled, or each handed on
+  defp decide_with(deciders, action, request, opts) do
+    Enum.find_value(deciders, fn decider ->
+      args =
+        if decider[:decider_first],
+          do: [current_user_required!(opts), request, opts],
+          else: [request, opts]
+
+      with answer when not is_nil(answer) <-
+             maybe_apply(decider[:module], decider[action], args, fallback_return: nil),
+           true <- answer != decider[:hands_on] do
+        answer
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  @doc """
+  Marks a request accepted, which is all it does: what accepting it means (a follow, a membership) is for the extension that decides it, through `accept/2`.
+
+  ## Examples
+
+      iex> mark_accepted(request, opts)
+      {:ok, request}
+  """
+  def mark_accepted(request, opts) do
     with {:ok, request} <- requested(request, opts) do
       Request.changeset(request, %{ignored_at: nil, accepted_at: DateTime.now!("Etc/UTC")})
       |> repo().update()
@@ -115,14 +204,14 @@ defmodule Bonfire.Social.Requests do
   end
 
   @doc """
-  Ignores a request.
+  Marks a request ignored, which is all it does: see `mark_accepted/2`.
 
   ## Examples
 
-      iex> ignore(request, opts)
+      iex> mark_ignored(request, opts)
       {:ok, request}
   """
-  def ignore(request, opts) do
+  def mark_ignored(request, opts) do
     # TODO: should we just delete it instead?
     with {:ok, request} <- requested(request, opts) do
       Request.changeset(request, %{accepted_at: nil, ignored_at: DateTime.now!("Etc/UTC")})

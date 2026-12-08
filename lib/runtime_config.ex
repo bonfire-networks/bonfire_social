@@ -269,7 +269,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           phrases: %{
             thread_reply: l("replied in a discussion you follow"),
             join: %{for_subject: l("You are now a member of"), other: l("joined")},
-            rsvp_going: l("is going to"),
+            rsvp_going: %{for_subject: l("You're going to"), other: l("is going to")},
             rsvp_interested: l("is interested in"),
             rsvp_not_going: l("can't go to"),
             rsvp_invited: l("invited you to")
@@ -1265,6 +1265,16 @@ defmodule Bonfire.Social.RuntimeConfig do
         System.get_env("AP_HANDLE_OBJECT_TYPES", "Preparation")
         |> String.split(",", trim: true)
         |> Enum.map(&String.trim/1)
+
+    # who decides each kind of request, read by `Bonfire.Social.Requests.accept/2` (which lists the keys). Here the kind this extension decides; follows, events and groups declare theirs in their own extensions
+    config :bonfire_social, Bonfire.Social.Requests,
+      deciders: [
+        quotes: [
+          types: [:quote],
+          module: Bonfire.Social.Quotes,
+          accept: :accept
+        ]
+      ]
 
     config :bonfire_social, Bonfire.Social.Media,
       default_time_limit:

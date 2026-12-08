@@ -2311,7 +2311,7 @@ defmodule Bonfire.Social.Activities do
     |> where([subject_disencircle: subject_disencircle], is_nil(subject_disencircle.id))
   end
 
-  # several statuses are either of them. Accepting clears `ignored_at` and ignoring clears `accepted_at` (`Requests.accept/2`, `Requests.ignore/2`), so at most one timestamp is ever set
+  # several statuses are either of them. Accepting clears `ignored_at` and ignoring clears `accepted_at` (`Requests.mark_accepted/2`, `Requests.mark_ignored/2`), so at most one timestamp is ever set
   defp request_status_matches(statuses) do
     Enum.reduce(statuses, dynamic([], false), fn
       :pending, matches ->

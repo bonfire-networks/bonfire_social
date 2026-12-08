@@ -4,7 +4,7 @@ defmodule Bonfire.Social.FeedsFilterRequestStatusTest do
 
   `Request` records the answer as `accepted_at` or `ignored_at`, and an ask's activity shares the Request's id (the same mixin key the quote-ask preload relies on when it reads `activity.edge`), so the filter is a join on equal ids plus a test per status, with no index or migration needed.
 
-  The states differ in kind, which is why this is a status rather than a yes/no: ignoring is reversible ("not now") and leaves the row so the ask can be reconsidered, while accepting is done. Accepting a *follow* ask deletes its activity outright (`Follows.accept/2` goes through `Requests.accept_and_delete/3`), so an accepted ask that stays in a feed is a quote ask, accepted through the same `Requests.accept/2` used here.
+  The states differ in kind, which is why this is a status rather than a yes/no: ignoring is reversible ("not now") and leaves the row so the ask can be reconsidered, while accepting is done. Accepting a *follow* ask deletes its activity outright (`Follows.accept/2` goes through `Requests.accept_and_delete/3`), so an accepted ask that stays in a feed is a quote ask, accepted through the same `Requests.mark_accepted/2` used here.
 
   `:pending` also keeps what is not an ask at all, since that is what lets it quiet a mixed feed; the mixed case is pinned because a left join with the wrong null tolerance quietly empties a feed of ordinary posts.
 
@@ -32,7 +32,7 @@ defmodule Bonfire.Social.FeedsFilterRequestStatusTest do
 
     assert {:ok, %{ignored_at: %DateTime{}}} = Follows.ignore(ignored, current_user: me)
     # the function `Quotes` accepts with, which keeps the row; `Follows.accept/2` would delete it
-    assert {:ok, %{accepted_at: %DateTime{}}} = Requests.accept(accepted, current_user: me)
+    assert {:ok, %{accepted_at: %DateTime{}}} = Requests.mark_accepted(accepted, current_user: me)
 
     post = fake_post!(me, "local", %{post_content: %{html_body: "an ordinary post"}})
 

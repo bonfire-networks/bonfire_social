@@ -195,14 +195,14 @@ defmodule Bonfire.Social.Moderations do
   @doc "The group applied it: the request on the record gets its `accepted_at`."
   def confirm(record) do
     with {:ok, request} <- pending(record) || {:error, :not_pending} do
-      Bonfire.Social.Requests.accept(request, skip_boundary_check: true)
+      Bonfire.Social.Requests.mark_accepted(request, skip_boundary_check: true)
     end
   end
 
   @doc "The group refused it: the request on the record gets its `ignored_at`."
   def refuse(record) do
     with {:ok, request} <- pending(record) || {:error, :not_pending} do
-      Bonfire.Social.Requests.ignore(request, skip_boundary_check: true)
+      Bonfire.Social.Requests.mark_ignored(request, skip_boundary_check: true)
     end
   end
 

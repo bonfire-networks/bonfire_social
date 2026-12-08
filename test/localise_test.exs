@@ -14,7 +14,10 @@ defmodule Bonfire.Social.LocaliseTest do
 
   setup_all do
     # the source `just localise-extract` writes into this extension, wherever it is installed
-    %{extracted: File.read!(Application.app_dir(:bonfire_social, "priv/localisation/bonfire_social.pot"))}
+    %{
+      extracted:
+        File.read!(Application.app_dir(:bonfire_social, "priv/localisation/bonfire_social.pot"))
+    }
   end
 
   defp assert_extracted(catalogue, msgid, why) do
