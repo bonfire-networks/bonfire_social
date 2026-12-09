@@ -1590,7 +1590,22 @@ defmodule Bonfire.Social.Threads do
       opts
       |> Keyword.put_new(
         :limit,
-        Config.get(:pagination_hard_max_limit, 500) |> debug()
+        Config.declare_and_get(
+          [
+            category: :general,
+            name: l("Maximum number of items to query in lists"),
+            description:
+              l(
+                "Please note that a high limit may be desired in order to properly display nested threads"
+              ),
+            scopes: [:instance],
+            access: [read: :edit],
+            type: :integer
+          ],
+          [:pagination_hard_max_limit],
+          500
+        )
+        |> debug()
       )
 
   @doc """
