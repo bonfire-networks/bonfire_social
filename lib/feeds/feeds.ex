@@ -30,12 +30,23 @@ defmodule Bonfire.Social.Feeds do
 
   @doc "Whether content widgets (top discussions, recent articles, polls, the spotlight…) show only what was posted on this instance. An instance setting, so that each widget's list can stay cached once for everyone."
   def widget_origin_local? do
-    Bonfire.Common.Config.get([__MODULE__, :widget_origin], :everywhere,
-      name: l("Widgets show"),
-      description:
-        l(
-          "Whether widgets such as top discussions show only what was posted on this instance, or content from everywhere."
-        )
+    Bonfire.Common.Config.declare_and_get(
+      [
+        category: :identity,
+        name: l("Widgets show"),
+        description:
+          l(
+            "Whether widgets such as top discussions, recent articles, polls and the spotlight show only what was posted on this instance, or content from everywhere."
+          ),
+        scopes: [:instance],
+        type: {:enum, [:everywhere, :local]},
+        labels: %{
+          everywhere: l("Content from everywhere"),
+          local: l("Only content from this instance")
+        }
+      ],
+      [__MODULE__, :widget_origin],
+      :everywhere
     ) in [:local, "local"]
   end
 

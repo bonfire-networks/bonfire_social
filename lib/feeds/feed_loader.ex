@@ -444,7 +444,7 @@ defmodule Bonfire.Social.FeedLoader do
       Map.put(
         filters,
         :time_limit,
-        (asked || default_time_limit(filters))
+        (asked || default_time_limit(filters, opts))
         |> maybe_clamp_sort_window(filters, opts, is_nil(asked))
       )
     end)
@@ -498,17 +498,40 @@ defmodule Bonfire.Social.FeedLoader do
   def max_sort_window_days, do: Config.get([__MODULE__, :max_sort_window_days], 30)
 
   # the window is about when things were published, so with a Happening filter (when they happen: eg. an event announced long ago that is still to come) there is none, unless one is asked for
-  defp default_time_limit(filters) do
+  defp default_time_limit(filters, opts) do
     if Enum.any?(
          [:time_span, :happening_from, :happening_until],
          &(not is_nil(e(filters, &1, nil)) or not is_nil(e(filters, to_string(&1), nil)))
        ),
        do: 0,
-       else: default_time_limit()
+       else: default_time_limit(opts)
   end
 
-  # TODO: make per-user?
-  def default_time_limit, do: Config.get([Bonfire.UI.Social.FeedLive, :time_limit], 30)
+  @doc "How many days back a feed goes when no time limit is asked for (0 for all time): the viewer's choice in `opts`, else the instance's, else 30."
+  def default_time_limit(opts \\ []) do
+    Settings.declare_and_get(
+      [
+        category: :discussions,
+        name: l("Feed time limit"),
+        description:
+          l(
+            "How far back feeds go by default (can always change in the feed controls options)"
+          ),
+        scopes: [:user, :instance],
+        type: {:enum, [1, 7, 30, 365, 0]},
+        labels: %{
+          1 => l("Day"),
+          7 => l("Week"),
+          30 => l("Month"),
+          365 => l("Year"),
+          0 => l("All time")
+        }
+      ],
+      [Bonfire.UI.Social.FeedLive, :time_limit],
+      30,
+      opts
+    )
+  end
 
   defp merge_feed_filters(nil, feed_filters), do: feed_filters
   defp merge_feed_filters(custom_filters, nil), do: custom_filters

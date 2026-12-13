@@ -11,6 +11,61 @@ defmodule Bonfire.Social.RestrictedContent do
   # TODO: move to a key of this module's own, reading the old one as a fallback, with a `DataMigration` copying stored instance values and the form writing the new key (decided to do separately, 2 November)
   @settings_key Bonfire.UI.Social.RestrictedContentLive
 
+
+  Settings.declare_settings_category(:restricted_content,
+    name: l("Restricted content screen"),
+    description: l("What someone sees when they open a post or discussion they may not read"),
+    parent: :content
+  )
+
+  # `setting/3` builds its keys at runtime, so they're declared here, the module written out (the registry drops a key given as a module attribute)
+  Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :modularity],
+    category: :restricted_content,
+    name: l("Show a custom screen instead of a permission error"),
+    description:
+      l(
+        "When someone opens a post or discussion they don't have permission to see, show a customisable message (e.g. inviting them to become a member) instead of the standard error."
+      ),
+    scopes: [:instance],
+    type: :boolean
+  )
+
+  Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :title],
+    category: :restricted_content,
+    name: l("Title"),
+    description: l("Leave empty to say \"You can't read this\", or name the group it was shared in."),
+    scopes: [:instance],
+    type: :string
+  )
+
+  Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :message],
+    category: :restricted_content,
+    name: l("Message"),
+    description: l("Text shown below the title."),
+    scopes: [:instance],
+    type: :text
+  )
+
+  Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :cta_label],
+    category: :restricted_content,
+    name: l("Button label"),
+    description: l("Leave empty to say \"Find out more\"."),
+    scopes: [:instance],
+    type: :string
+  )
+
+  Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :cta_url],
+    category: :restricted_content,
+    name: l("Button URL"),
+    description:
+      l(
+        "Where the button leads, e.g. your membership or subscription page. Leave empty to hide the button."
+      ),
+    scopes: [:instance],
+    # rendered as the button's `href`: `:url` refuses eg. `javascript:`
+    type: :url
+  )
+
   @doc "What may be shown of `object` (in `activity`) to someone who may not read it: `%{name:, summary:, primary_image:}`, each `nil` when it has none."
   def preview(activity, object) do
     %{
