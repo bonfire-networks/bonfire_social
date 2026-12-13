@@ -510,6 +510,13 @@ defmodule Bonfire.Social.Fake do
     })
   end
 
+  # counts per process (so per test): each test starts at the first file
+  defp next_media_index do
+    index = Process.get({__MODULE__, :media_index}, 0)
+    Process.put({__MODULE__, :media_index}, index + 1)
+    index
+  end
+
   def publish_media(user, media) do
     media_module = Common.Extend.maybe_module(Bonfire.Files.Media)
 
@@ -523,17 +530,31 @@ defmodule Bonfire.Social.Fake do
     activity
   end
 
+  @doc """
+  Uploads a fixture file for `user` and returns the Media.
+
+  Uploads of the same bytes by one user are deduplicated into one Media row. So for `:images`, successive calls in one process (one test) upload different files in turn, taken from `Bonfire.Files.Simulation.image_files/0`. The first call in a test uploads `Bonfire.Files.Simulation.icon_file/0`.
+
+  Limits:
+  - The list is short (5 files). Past that, files repeat and a user gets the same Media again. To be sure of distinct rows, pass your own file to `Bonfire.Files.upload/4`, or upload the files yourself.
+  - The count is per process. Calls from `setup_all`, spawned tasks or LiveView processes start again at the first file, so they can duplicate the test's own uploads. Upload your own file in those cases.
+  - Later calls get files of other sizes and types than the first, so do not rely on a given image's dimensions, type or file name. Upload `Bonfire.Files.Simulation.icon_file/0` yourself for that.
+  - A test that wants deduplication should upload the same file itself.
+
+  Other types (`:videos`, `:audio`) always upload the same file.
+  """
   def upload_media(type, user, label \\ nil)
 
   def upload_media(:images, user, label) do
     files = Common.Extend.maybe_module(Bonfire.Files)
     simulation = Common.Extend.maybe_module(Bonfire.Files.Simulation)
+    images = simulation.image_files()
 
     {:ok, media} =
       files.upload(
         Bonfire.Files.ImageUploader,
         user,
-        simulation.icon_file(),
+        Enum.at(images, rem(next_media_index(), length(images))),
         %{
           metadata: %{label: label || "Image Media"}
         }
