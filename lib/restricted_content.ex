@@ -11,7 +11,6 @@ defmodule Bonfire.Social.RestrictedContent do
   # TODO: move to a key of this module's own, reading the old one as a fallback, with a `DataMigration` copying stored instance values and the form writing the new key (decided to do separately, 2 November)
   @settings_key Bonfire.UI.Social.RestrictedContentLive
 
-
   Settings.declare_settings_category(:restricted_content,
     name: l("Restricted content screen"),
     description: l("What someone sees when they open a post or discussion they may not read"),
@@ -33,7 +32,8 @@ defmodule Bonfire.Social.RestrictedContent do
   Settings.declare_key([Bonfire.UI.Social.RestrictedContentLive, :title],
     category: :restricted_content,
     name: l("Title"),
-    description: l("Leave empty to say \"You can't read this\", or name the group it was shared in."),
+    description:
+      l("Leave empty to say \"You can't read this\", or name the group it was shared in."),
     scopes: [:instance],
     type: :string
   )

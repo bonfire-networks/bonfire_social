@@ -514,9 +514,7 @@ defmodule Bonfire.Social.FeedLoader do
         category: :discussions,
         name: l("Feed time limit"),
         description:
-          l(
-            "How far back feeds go by default (can always change in the feed controls options)"
-          ),
+          l("How far back feeds go by default (can always change in the feed controls options)"),
         scopes: [:user, :instance],
         type: {:enum, [1, 7, 30, 365, 0]},
         labels: %{
