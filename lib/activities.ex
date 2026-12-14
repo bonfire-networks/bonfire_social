@@ -687,8 +687,12 @@ defmodule Bonfire.Social.Activities do
           |> then(
             &maybe_apply(Bonfire.Files.FeedFilters, :join_media, [&1, :left], fallback_return: &1)
           )
-          # use preload (postload) instead of proload (join) because there can be many media
-          |> preload(activity: [:media])
+          # use preload (postload) instead of proload (join) because there can be many media, and with a function so each media has the cover flag of its link row (`Bonfire.Files.media_preloader/0`)
+          |> preload(
+            activity: [
+              media: ^maybe_apply(Bonfire.Files, :media_preloader, [], fallback_return: [])
+            ]
+          )
 
         :per_media ->
           query
@@ -871,7 +875,11 @@ defmodule Bonfire.Social.Activities do
           ]
 
         :with_media ->
-          [:media, :sensitive]
+          [
+            # with the cover flag of each media (`Bonfire.Files.media_preloader/0`)
+            {:media, maybe_apply(Bonfire.Files, :media_preloader, [], fallback_return: [])},
+            :sensitive
+          ]
 
         :sensitivity ->
           [:sensitive]
