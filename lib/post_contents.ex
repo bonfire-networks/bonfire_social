@@ -787,7 +787,10 @@ defmodule Bonfire.Social.PostContents do
 
   # an edit's title, content warning and body are shown as stored (titles, and remote bodies, without sanitising again), so markup that would run is removed here, with the sanitiser publishing uses. Unlike on publishing, entities aren't decoded first: an edit starts from the stored HTML, where an encoded `&lt;tag&gt;` is text meant to show (eg. in code), and nothing after an edit decodes it into markup
   # `sanitise`: an import source's choice for its articles' bodies (see `Text.maybe_sane_html/2`); a title and summary stay as strict as any other
-  defp sanitise_edit(attrs, sanitise) when is_map(attrs) do
+  @doc "The `name`, `summary` and `html_body` of post content `attrs` with markup that would run removed, as an edit stores them; other keys are left as they are. `sanitise` is an import source's choice for the body (see `Text.maybe_sane_html/2`), nil for the usual one. Limitation: it sanitises what it is given, so it is for content that has not been through publishing's preparation."
+  def sanitise_edit(attrs, sanitise \\ nil)
+
+  def sanitise_edit(attrs, sanitise) when is_map(attrs) do
     Map.new(attrs, fn
       # a markdown body (not a remote post's HTML): each URL ending a line gets its own paragraph, as on publishing
       {key, "<" <> _ = value} when key in [:html_body, "html_body"] ->
@@ -806,7 +809,7 @@ defmodule Bonfire.Social.PostContents do
     end)
   end
 
-  defp sanitise_edit(attrs, _sanitise), do: attrs
+  def sanitise_edit(attrs, _sanitise), do: attrs
 
   defp save_edit(current_user, %PostContent{} = post_content, changeset) do
     if versioning_enabled?(current_user) do

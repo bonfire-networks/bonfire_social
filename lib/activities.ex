@@ -3622,6 +3622,25 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
+  # not yet over (its end, else its start, is after now) first, soonest first; then over, latest first: one ORDER BY, so a page limit drops the oldest past ones before any upcoming one
+  def query_order(query, :upcoming_first, _sort_order, _fallback_sort_field, _with_pins?) do
+    query
+    |> proload(activity: [:object])
+    |> Bonfire.Social.Objects.join_time_span()
+    |> order_by([activity: activity, object_time_span: ts],
+      asc: fragment("coalesce(?, ?) < now()", ts.has_end, ts.has_beginning),
+      asc:
+        fragment(
+          "CASE WHEN coalesce(?, ?) < now() THEN -extract(epoch from ?) ELSE extract(epoch from ?) END",
+          ts.has_end,
+          ts.has_beginning,
+          ts.has_beginning,
+          ts.has_beginning
+        ),
+      asc: activity.id
+    )
+  end
+
   def query_order(query, :reply_count, sort_order, fallback_sort_field, _with_pins?) do
     query_order_with_metric(
       query,
@@ -4017,6 +4036,9 @@ defmodule Bonfire.Social.Activities do
 
   def order_cursor_fields(:starts_at, sort_order),
     do: [{{:object_time_span, :has_beginning}, sort_order}, {:id, sort_order}]
+
+  # ordered by computed values, which a cursor can't hold: it takes one page (a calendar's), and a next page by id may repeat or skip items
+  def order_cursor_fields(:upcoming_first, _sort_order), do: [{:id, :asc}]
 
   def order_cursor_fields(sort_field, sort_order) do
     debug(sort_field, "unhandled sort field in order_cursor_fields, defaulting to id")

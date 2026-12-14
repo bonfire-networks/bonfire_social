@@ -876,6 +876,8 @@ defmodule Bonfire.Social.RuntimeConfig do
           },
           parameterized: %{subjects: [:me]},
           current_user_required: true,
+          # no subscribe link: a leaked link would show what the user reported
+          exclude_from_subscribe: true,
           opts: [include_flags: true],
           icon: "ph:flag-duotone",
           assigns: [
@@ -898,6 +900,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             show_objects_only_once: false
           },
           current_user_required: true,
+          # no subscribe link: a leaked link would show reports and moderation actions
+          exclude_from_subscribe: true,
           assigns: [
             selected_tab: "moderation",
             hide_filters: true
@@ -912,6 +916,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             show_objects_only_once: false
           },
           current_user_required: true,
+          # no subscribe link: a leaked link would show every report to moderators
+          exclude_from_subscribe: true,
           instance_permission_required: :mediate,
           opts: [include_flags: :mediate],
           icon: "ph:flag-duotone",

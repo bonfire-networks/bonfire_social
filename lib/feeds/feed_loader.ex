@@ -549,6 +549,16 @@ defmodule Bonfire.Social.FeedLoader do
       merge_feed_filters(filters_as_params(custom_filters), filters_as_params(feed_filters)) ||
         %{}
 
+    # a feed named by a string (eg. from a URL) is the same feed as its atom: the name picks the feed's own rows in `feed_filtered_page/3`, which only an atom does, and `FeedFilters.validate/1` takes this struct as already cast
+    custom_filters =
+      case custom_filters do
+        %{feed_name: name} when is_binary(name) ->
+          Map.put(custom_filters, :feed_name, Types.maybe_to_atom(name))
+
+        _ ->
+          custom_filters
+      end
+
     changeset = FeedFilters.changeset(preset_filters, Map.drop(custom_filters, [:feed_name]))
 
     if changeset.errors != [], do: warn(changeset.errors, "Could not cast some feed filters")
