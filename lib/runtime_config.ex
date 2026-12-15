@@ -800,7 +800,7 @@ defmodule Bonfire.Social.RuntimeConfig do
             showing_within: :feed_by_subject,
             page: "curated",
             page_title: l("(Curated activities)"),
-            no_header: :current_user_id,
+            no_header: :desktop,
             feedback_title: l("Nothing curated yet?")
           ]
         },
