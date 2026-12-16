@@ -50,6 +50,30 @@ defmodule Bonfire.Social.MastoApi.StatusEditFieldsTest do
     end
   end
 
+  test "an edit stores no script or event handler in the text or the warning", context do
+    context.conn
+    |> put(
+      "/api/v1/statuses/#{context.post.id}",
+      Jason.encode!(%{
+        "status" => "<p onclick=\"alert(2)\">Safe body</p><script>alert(1)</script>",
+        "spoiler_text" => "<b>Safe warning</b><script>alert(3)</script>"
+      })
+    )
+    |> json_response(200)
+
+    {:ok, saved} =
+      Objects.read(context.post.id, current_user: context.user, preload: [:with_post_content])
+
+    # the positive first, so an edit that stored nothing cannot pass the refutes below
+    assert saved.post_content.html_body =~ "Safe body"
+    assert saved.post_content.summary =~ "Safe warning"
+
+    for stored <- [saved.post_content.html_body, saved.post_content.summary] do
+      refute stored =~ "<script"
+      refute stored =~ "onclick"
+    end
+  end
+
   test "an explicit empty warning clears it when text is supplied", context do
     assert_edit(context, %{"status" => "Updated body", "spoiler_text" => ""}, "Updated body", nil)
   end

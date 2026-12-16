@@ -687,8 +687,12 @@ defmodule Bonfire.Social.Activities do
           |> then(
             &maybe_apply(Bonfire.Files.FeedFilters, :join_media, [&1, :left], fallback_return: &1)
           )
-          # use preload (postload) instead of proload (join) because there can be many media
-          |> preload(activity: [:media])
+          # use preload (postload) instead of proload (join) because there can be many media, and with a function so each media has the cover flag of its link row (`Bonfire.Files.media_preloader/0`)
+          |> preload(
+            activity: [
+              media: ^maybe_apply(Bonfire.Files, :media_preloader, [], fallback_return: [])
+            ]
+          )
 
         :per_media ->
           query
@@ -871,7 +875,11 @@ defmodule Bonfire.Social.Activities do
           ]
 
         :with_media ->
-          [:media, :sensitive]
+          [
+            # with the cover flag of each media (`Bonfire.Files.media_preloader/0`)
+            {:media, maybe_apply(Bonfire.Files, :media_preloader, [], fallback_return: [])},
+            :sensitive
+          ]
 
         :sensitivity ->
           [:sensitive]
@@ -3614,6 +3622,25 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
+  # not yet over (its end, else its start, is after now) first, soonest first; then over, latest first: one ORDER BY, so a page limit drops the oldest past ones before any upcoming one
+  def query_order(query, :upcoming_first, _sort_order, _fallback_sort_field, _with_pins?) do
+    query
+    |> proload(activity: [:object])
+    |> Bonfire.Social.Objects.join_time_span()
+    |> order_by([activity: activity, object_time_span: ts],
+      asc: fragment("coalesce(?, ?) < now()", ts.has_end, ts.has_beginning),
+      asc:
+        fragment(
+          "CASE WHEN coalesce(?, ?) < now() THEN -extract(epoch from ?) ELSE extract(epoch from ?) END",
+          ts.has_end,
+          ts.has_beginning,
+          ts.has_beginning,
+          ts.has_beginning
+        ),
+      asc: activity.id
+    )
+  end
+
   def query_order(query, :reply_count, sort_order, fallback_sort_field, _with_pins?) do
     query_order_with_metric(
       query,
@@ -4009,6 +4036,9 @@ defmodule Bonfire.Social.Activities do
 
   def order_cursor_fields(:starts_at, sort_order),
     do: [{{:object_time_span, :has_beginning}, sort_order}, {:id, sort_order}]
+
+  # ordered by computed values, which a cursor can't hold: it takes one page (a calendar's), and a next page by id may repeat or skip items
+  def order_cursor_fields(:upcoming_first, _sort_order), do: [{:id, :asc}]
 
   def order_cursor_fields(sort_field, sort_order) do
     debug(sort_field, "unhandled sort field in order_cursor_fields, defaulting to id")

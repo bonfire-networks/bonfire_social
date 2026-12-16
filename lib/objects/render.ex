@@ -91,8 +91,9 @@ defmodule Bonfire.Social.Objects.Render do
 
   def get_primary_image(_), do: nil
 
-  defp is_primary_image?(%{media: %{metadata: %{"primary_image" => true}}}), do: true
-  defp is_primary_image?(%{metadata: %{"primary_image" => true}}), do: true
+  # the flag of the link row of the object to the media, or the media's own when it was read with `Bonfire.Files.media_preloader/0`
+  defp is_primary_image?(%{primary_image: true}), do: true
+  defp is_primary_image?(%{media: %{primary_image: true}}), do: true
   defp is_primary_image?(_), do: false
 
   @doc """

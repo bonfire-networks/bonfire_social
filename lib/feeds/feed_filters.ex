@@ -101,7 +101,9 @@ defmodule Bonfire.Social.FeedFilters do
         # media feeds only: the media shared most recently first, by the latest activity reaching it
         :last_used,
         # when things start (the `time_span` mixin, eg. events); things without one drop out
-        :starts_at
+        :starts_at,
+        # things not yet over first, soonest first, then those over, latest first (eg. a calendar whose size limit should drop old events before upcoming ones); `sort_order` is ignored
+        :upcoming_first
       ],
       default: nil
 
