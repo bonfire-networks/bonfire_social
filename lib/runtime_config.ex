@@ -799,7 +799,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           assigns: [
             showing_within: :feed_by_subject,
             page: "curated",
-            page_title: l("(Curated activities)"),
+            page_title: l("Curated"),
             no_header: :desktop,
             feedback_title: l("Nothing curated yet?")
           ]

@@ -4,7 +4,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
   defmodule Bonfire.Social.MastoApi.ConversationShapeTest do
     @moduledoc """
     Characterization of the Mastodon `conversation` JSON, written before the conversation mapper
-    reads GraphQL (team-docs/plans/masto-pure-mappers.md, "Conversation mapper", unit 0), as a
+    reads GraphQL, as a
     record of what `/api/v1/conversations` answered then, quirks included. An assertion changes
     only by a decision, named at the assertion.
 
@@ -202,7 +202,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     end
 
     describe "POST /api/v1/conversations/:id/read" do
-      # changed on purpose by the /read fix (team-docs/plans/masto-conversation-read.md): it answered 404 for every DM thread
+      # changed on purpose by the /read fix: it answered 404 for every DM thread
       test "marks a single message read and answers the conversation", %{
         api_conn: api_conn,
         viewer: viewer,
@@ -245,7 +245,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
     end
 
     describe "POST /api/v1/notifications/:id/dismiss" do
-      # the same `Seen.mark_seen(conn.assigns, id)` call as `/read` (team-docs/plans/masto-conversation-read.md, decision 3)
+      # the same `Seen.mark_seen(conn.assigns, id)` call as `/read`
       test "dismisses one of the reader's notifications", %{api_conn: api_conn, viewer: viewer} do
         {:ok, post} =
           Bonfire.Posts.publish(

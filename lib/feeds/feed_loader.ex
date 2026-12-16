@@ -511,7 +511,8 @@ defmodule Bonfire.Social.FeedLoader do
   def default_time_limit(opts \\ []) do
     Settings.declare_and_get(
       [
-        category: :discussions,
+        category: :discussions_feeds,
+        order: 1,
         name: l("Feed time limit"),
         description:
           l("How far back feeds go by default (can always change in the feed controls options)"),

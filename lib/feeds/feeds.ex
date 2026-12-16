@@ -32,7 +32,8 @@ defmodule Bonfire.Social.Feeds do
   def widget_origin_local? do
     Bonfire.Common.Config.declare_and_get(
       [
-        category: :identity,
+        category: :identity_visitors,
+        order: 4,
         name: l("Widgets show"),
         description:
           l(

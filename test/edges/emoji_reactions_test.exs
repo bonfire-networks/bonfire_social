@@ -2,7 +2,7 @@ defmodule Bonfire.Social.EmojiReactionsTest do
   # Baseline for re-enabling emoji reactions (https://github.com/bonfire-networks/bonfire-app/issues/1280)
   use Bonfire.Social.DataCase
 
-  # the `:todo` tests are the RED baseline for re-enabling emoji reactions, parked until then (team-docs/plans/emoji-reactions.md)
+  # the `:todo` tests are the RED baseline for re-enabling emoji reactions, parked until then
 
   import Bonfire.Files.Simulation
 

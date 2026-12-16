@@ -58,7 +58,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
       assert following == direct_count(user.id, :subject_count)
     end
 
-    # The account mapper becomes pure (team-docs/plans/masto-pure-mappers.md, unit 1): the counts
+    # The account mapper becomes pure: the counts
     # Mastodon shows must come from GraphQL, batched, and be the numbers Mastodon JSON shows today.
 
     test "a pending follow request is not a follower" do

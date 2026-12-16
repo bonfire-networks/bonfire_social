@@ -4,7 +4,7 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
     @moduledoc """
     Characterization of the Mastodon `account` JSON, key by key, on every endpoint that returns one.
 
-    Written before the account mapper became pure (team-docs/plans/masto-pure-mappers.md, unit 0), as
+    Written before the account mapper became pure, as
     a record of what each endpoint answered then. An assertion changes only by a decision, named at
     the assertion. Changed on purpose in unit 3a (decision 11, 2026-11-22): `url` and `uri` are the stored canonical
     URI (`/pub/actors/<username>`) on every endpoint, where show, lookup and the follow-requests list

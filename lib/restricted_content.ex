@@ -14,7 +14,8 @@ defmodule Bonfire.Social.RestrictedContent do
   Settings.declare_settings_category(:restricted_content,
     name: l("Restricted content screen"),
     description: l("What someone sees when they open a post or discussion they may not read"),
-    parent: :content
+    parent: :content,
+    order: 7
   )
 
   # `setting/3` builds its keys at runtime, so they're declared here, the module written out (the registry drops a key given as a module attribute)

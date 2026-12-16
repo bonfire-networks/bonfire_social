@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 defmodule Bonfire.Social.MastoApi.PublishPrivacyTest do
   @moduledoc """
-  POST /api/v1/statuses keeps a requested schedule and never widens a post's audience by default (B49 in `team-docs/plans/mastodon-api.md`, companion `masto-publish-privacy.md`).
+  POST /api/v1/statuses keeps a requested schedule and never widens a post's audience by default.
 
   Run with: just test extensions/bonfire_social/test/api/masto_api/publish_privacy_test.exs
   """
