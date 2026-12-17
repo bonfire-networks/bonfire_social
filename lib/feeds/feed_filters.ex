@@ -299,11 +299,7 @@ defmodule Bonfire.Social.FeedFilters do
       when preset in @happening_presets do
     # no time zone database is set for Elixir (`config/config.exs`), so Tzdata's is passed explicitly
     db = if Code.ensure_loaded?(Tzdata.TimeZoneDatabase), do: Tzdata.TimeZoneDatabase
-
-    time_zone =
-      if db && match?({:ok, _}, DateTime.shift_zone(now, time_zone || "Etc/UTC", db)),
-        do: time_zone,
-        else: "Etc/UTC"
+    time_zone = known_time_zone(time_zone)
 
     date =
       case db do
@@ -361,12 +357,7 @@ defmodule Bonfire.Social.FeedFilters do
   """
   def happening_dates(from_date, until_date, time_zone \\ "Etc/UTC") do
     db = if Code.ensure_loaded?(Tzdata.TimeZoneDatabase), do: Tzdata.TimeZoneDatabase
-
-    time_zone =
-      if db &&
-           match?({:ok, _}, DateTime.shift_zone(DateTime.utc_now(), time_zone || "Etc/UTC", db)),
-         do: time_zone,
-         else: "Etc/UTC"
+    time_zone = known_time_zone(time_zone)
 
     %{
       happening_from:
@@ -379,6 +370,27 @@ defmodule Bonfire.Social.FeedFilters do
         )
     }
   end
+
+  @doc """
+  `time_zone` when the time zone database (Tzdata) knows it, else `"Etc/UTC"`, so a day is then a UTC day rather than an error. Postgres has zone data of its own, so a zone that passes here may still be unknown to it: convert to the zone in Elixir, not with `AT TIME ZONE` in a query.
+
+      iex> known_time_zone("Europe/Rome")
+      "Europe/Rome"
+
+      iex> known_time_zone("Not/A_Zone")
+      "Etc/UTC"
+
+      iex> known_time_zone(nil)
+      "Etc/UTC"
+  """
+  def known_time_zone(time_zone) when is_binary(time_zone) do
+    if Code.ensure_loaded?(Tzdata.TimeZoneDatabase) and
+         match?({:ok, _}, DateTime.shift_zone(DateTime.utc_now(), time_zone, Tzdata.TimeZoneDatabase)),
+       do: time_zone,
+       else: "Etc/UTC"
+  end
+
+  def known_time_zone(_), do: "Etc/UTC"
 
   defp parse_date(%Date{} = date), do: date
 

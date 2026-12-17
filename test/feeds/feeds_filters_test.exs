@@ -496,6 +496,17 @@ defmodule Bonfire.Social.FeedsFiltersTest do
       assert FeedLoader.feed_contains?(feed, remote_post, current_user: user)
       refute FeedLoader.feed_contains?(feed, local_post, current_user: user)
     end
+
+    test "with :all (\"Anywhere\") does not filter by origin", %{
+      user: user,
+      local_post: local_post,
+      remote_post: remote_post
+    } do
+      feed = FeedLoader.feed(:custom, %{origin: :all}, current_user: user)
+
+      assert FeedLoader.feed_contains?(feed, remote_post, current_user: user)
+      assert FeedLoader.feed_contains?(feed, local_post, current_user: user)
+    end
   end
 
   describe "origin can filter by object" do

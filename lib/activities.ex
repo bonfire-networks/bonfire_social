@@ -2105,147 +2105,12 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
+  # "Anywhere" (`:all`, which the feed filter editor sends to clear the origin) is no origin filter, here rather than in each page, so no host has to drop it first: left in, it was read as an instance's domain and the query raised
   def maybe_filter(query, {:origin, origin}, opts) when is_list(origin) and origin != [] do
-    fetcher_user_id = "1ACT1V1TYPVBREM0TESFETCHER"
-
-    # When addressing is deployed AND backfilled, switch the origin filter from the query-time OR to a pure indexed `fp.feed_id IN [buckets]` probe.
-    # TODO: when the query is limited to specific feeds (eg. a group's outbox), use the `peered` checks below instead: no row of those feeds is in a locality bucket, so the probe empties them
-    addressed? =
-      Bonfire.Common.Config.get([Bonfire.Social.Feeds, :feed_origin_strategy], :or_filter) ==
-        :addressed
-
-    cond do
-      :local in origin ->
-        debug("local feed")
-
-        if addressed? do
-          # authed viewers read all local buckets (incl. legacy 3SERS = local_custom, so unbackfilled + custom-boundary content still shows); guests read only the public bucket. No joins, no OR.
-          feed_ids =
-            if current_user(opts),
-              do: Bonfire.Social.Feeds.named_feed_ids(:local),
-              else: [Bonfire.Social.Feeds.named_feed_id(:local_public)]
-
-          # no `subject != fetcher` guard needed: origin-aware addressing routes the fetcher/service
-          # actor's content to the REMOTE buckets (verified in feed_addressing_origin_test), so it
-          # can never be in these local buckets — the fetcher exclusion is handled at write time.
-          query
-          |> where([fp], fp.feed_id in ^feed_ids)
-        else
-          local_feed_id = Bonfire.Social.Feeds.named_feed_id(:local)
-
-          # Guests only need the named local feed. Authenticated viewers also need visible local-user activities from other feed rows, such as circle/custom-boundary posts.
-          if current_user(opts) do
-            query
-            |> proload(:inner, activity: [:object])
-            |> reusable_join(
-              :left,
-              [activity: activity],
-              subject in assoc(activity, :subject),
-              as: :subject
-            )
-            |> reusable_join(
-              :left,
-              [subject: subject],
-              subject_character in assoc(subject, :character),
-              as: :subject_character
-            )
-            |> reusable_join(
-              :left,
-              [subject_character: subject_character],
-              subject_peered in assoc(subject_character, :peered),
-              as: :subject_peered
-            )
-            |> reusable_join(
-              :left,
-              [object: object],
-              object_peered in assoc(object, :peered),
-              as: :object_peered
-            )
-            |> where(
-              [
-                fp,
-                activity: activity,
-                subject_character: subject_character,
-                subject_peered: subject_peered,
-                object: object,
-                object_peered: object_peered
-              ],
-              activity.subject_id != ^fetcher_user_id and
-                (fp.feed_id == ^local_feed_id or
-                   ((is_nil(subject_character.id) or is_nil(subject_peered.peer_id)) and
-                      (is_nil(object.id) or is_nil(object_peered.peer_id))))
-            )
-          else
-            query
-            |> where(
-              [fp, activity: activity],
-              activity.subject_id != ^fetcher_user_id and fp.feed_id == ^local_feed_id
-            )
-          end
-        end
-
-      :remote in origin ->
-        debug("remote/federated feed")
-
-        if addressed? do
-          # authed viewers read both remote buckets (incl. legacy 7EDER = remote_custom); guests read only the public bucket. Pure indexed IN, no joins/OR.
-          feed_ids =
-            if current_user(opts),
-              do: Bonfire.Social.Feeds.named_feed_ids(:remote),
-              else: [Bonfire.Social.Feeds.named_feed_id(:remote_public)]
-
-          query
-          |> where([fp], fp.feed_id in ^feed_ids)
-        else
-          federated_feed_id = Bonfire.Social.Feeds.named_feed_id(:activity_pub)
-
-          query
-          |> proload(
-            activity: [
-              subject: {"subject_", character: [:peered]},
-              object: {"object_", [:peered]}
-            ]
-          )
-          |> where(
-            [
-              fp,
-              activity: activity,
-              subject_peered: subject_peered,
-              object_peered: object_peered
-            ],
-            fp.feed_id == ^federated_feed_id or activity.subject_id == ^fetcher_user_id or
-              not is_nil(subject_peered.peer_id) or not is_nil(object_peered.peer_id)
-          )
-        end
-
-      true ->
-        {instance_ids, instance_urls} =
-          Enum.split_with(origin, &Types.uid/1)
-          |> debug("list of instances")
-
-        instance_ids =
-          (instance_ids ++
-             if instance_urls != [] do
-               maybe_apply(
-                 Bonfire.Federate.ActivityPub.Instances,
-                 :list_by_domains,
-                 [instance_urls],
-                 fallback_return: []
-               )
-               |> Types.uids()
-             else
-               []
-             end)
-          |> debug("peers ids")
-
-        query
-        |> proload(
-          activity: [subject: {"subject_", character: [:peered]}, object: {"object_", [:peered]}]
-        )
-        |> where(
-          [subject_peered: subject_peered, object_peered: object_peered],
-          subject_peered.peer_id in ^instance_ids or object_peered.peer_id in ^instance_ids
-        )
+    case origin -- [:all, "all"] do
+      [] -> query
+      ^origin -> filter_by_origin(query, origin, opts)
+      rest -> maybe_filter(query, {:origin, rest}, opts)
     end
   end
 
@@ -4043,5 +3908,149 @@ defmodule Bonfire.Social.Activities do
   def order_cursor_fields(sort_field, sort_order) do
     debug(sort_field, "unhandled sort field in order_cursor_fields, defaulting to id")
     [{:id, sort_order}]
+  end
+
+  defp filter_by_origin(query, origin, opts) do
+    fetcher_user_id = "1ACT1V1TYPVBREM0TESFETCHER"
+
+    # When addressing is deployed AND backfilled, switch the origin filter from the query-time OR to a pure indexed `fp.feed_id IN [buckets]` probe.
+    # TODO: when the query is limited to specific feeds (eg. a group's outbox), use the `peered` checks below instead: no row of those feeds is in a locality bucket, so the probe empties them
+    addressed? =
+      Bonfire.Common.Config.get([Bonfire.Social.Feeds, :feed_origin_strategy], :or_filter) ==
+        :addressed
+
+    cond do
+      :local in origin ->
+        debug("local feed")
+
+        if addressed? do
+          # authed viewers read all local buckets (incl. legacy 3SERS = local_custom, so unbackfilled + custom-boundary content still shows); guests read only the public bucket. No joins, no OR.
+          feed_ids =
+            if current_user(opts),
+              do: Bonfire.Social.Feeds.named_feed_ids(:local),
+              else: [Bonfire.Social.Feeds.named_feed_id(:local_public)]
+
+          # no `subject != fetcher` guard needed: origin-aware addressing routes the fetcher/service
+          # actor's content to the REMOTE buckets (verified in feed_addressing_origin_test), so it
+          # can never be in these local buckets — the fetcher exclusion is handled at write time.
+          query
+          |> where([fp], fp.feed_id in ^feed_ids)
+        else
+          local_feed_id = Bonfire.Social.Feeds.named_feed_id(:local)
+
+          # Guests only need the named local feed. Authenticated viewers also need visible local-user activities from other feed rows, such as circle/custom-boundary posts.
+          if current_user(opts) do
+            query
+            |> proload(:inner, activity: [:object])
+            |> reusable_join(
+              :left,
+              [activity: activity],
+              subject in assoc(activity, :subject),
+              as: :subject
+            )
+            |> reusable_join(
+              :left,
+              [subject: subject],
+              subject_character in assoc(subject, :character),
+              as: :subject_character
+            )
+            |> reusable_join(
+              :left,
+              [subject_character: subject_character],
+              subject_peered in assoc(subject_character, :peered),
+              as: :subject_peered
+            )
+            |> reusable_join(
+              :left,
+              [object: object],
+              object_peered in assoc(object, :peered),
+              as: :object_peered
+            )
+            |> where(
+              [
+                fp,
+                activity: activity,
+                subject_character: subject_character,
+                subject_peered: subject_peered,
+                object: object,
+                object_peered: object_peered
+              ],
+              activity.subject_id != ^fetcher_user_id and
+                (fp.feed_id == ^local_feed_id or
+                   ((is_nil(subject_character.id) or is_nil(subject_peered.peer_id)) and
+                      (is_nil(object.id) or is_nil(object_peered.peer_id))))
+            )
+          else
+            query
+            |> where(
+              [fp, activity: activity],
+              activity.subject_id != ^fetcher_user_id and fp.feed_id == ^local_feed_id
+            )
+          end
+        end
+
+      :remote in origin ->
+        debug("remote/federated feed")
+
+        if addressed? do
+          # authed viewers read both remote buckets (incl. legacy 7EDER = remote_custom); guests read only the public bucket. Pure indexed IN, no joins/OR.
+          feed_ids =
+            if current_user(opts),
+              do: Bonfire.Social.Feeds.named_feed_ids(:remote),
+              else: [Bonfire.Social.Feeds.named_feed_id(:remote_public)]
+
+          query
+          |> where([fp], fp.feed_id in ^feed_ids)
+        else
+          federated_feed_id = Bonfire.Social.Feeds.named_feed_id(:activity_pub)
+
+          query
+          |> proload(
+            activity: [
+              subject: {"subject_", character: [:peered]},
+              object: {"object_", [:peered]}
+            ]
+          )
+          |> where(
+            [
+              fp,
+              activity: activity,
+              subject_peered: subject_peered,
+              object_peered: object_peered
+            ],
+            fp.feed_id == ^federated_feed_id or activity.subject_id == ^fetcher_user_id or
+              not is_nil(subject_peered.peer_id) or not is_nil(object_peered.peer_id)
+          )
+        end
+
+      true ->
+        {instance_ids, instance_urls} =
+          Enum.split_with(origin, &Types.uid/1)
+          |> debug("list of instances")
+
+        instance_ids =
+          (instance_ids ++
+             if instance_urls != [] do
+               maybe_apply(
+                 Bonfire.Federate.ActivityPub.Instances,
+                 :list_by_domains,
+                 [instance_urls],
+                 fallback_return: []
+               )
+               |> Types.uids()
+             else
+               []
+             end)
+          |> debug("peers ids")
+
+        query
+        |> proload(
+          activity: [subject: {"subject_", character: [:peered]}, object: {"object_", [:peered]}]
+        )
+        |> where(
+          [subject_peered: subject_peered, object_peered: object_peered],
+          subject_peered.peer_id in ^instance_ids or object_peered.peer_id in ^instance_ids
+        )
+    end
   end
 end
