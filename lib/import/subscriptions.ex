@@ -16,7 +16,9 @@ defmodule Bonfire.Social.Import.Subscriptions do
 
   It is next due after one interval. Returns `{:ok, subscription}`.
 
-  Limitations: finding the same link is a JSON lookup narrowed by owner, with no index; the link is compared as given, so the same feed under two spellings is two subscriptions. The first source's `source`, `keys`, `options`, `stage_options`, `etag` and `last_modified` are also kept at the top of the saved data, as they were before a subscription could have several sources; a reader should use `sources/1`.
+  `scope: :instance_wide` keeps the link for the whole instance (kept as `"scope"`): `sync/1` imports it for the instance, while `user` (its owner, an admin) may still block for the instance. It is found by `list_instance_wide/0`, never by the owner's `list/1` or `get_by_link/2`, and an admin keeping a link the instance already keeps updates that one subscription, whoever owns it. Only the caller checks that `user` may do this (`Bonfire.Common.Import.import_staged/3` does).
+
+  Limitations: finding the same link is a JSON lookup narrowed by owner (or by scope, for the instance), with no index; the link is compared as given, so the same feed under two spellings is two subscriptions. The first source's `source`, `keys`, `options`, `stage_options`, `etag` and `last_modified` are also kept at the top of the saved data, as they were before a subscription could have several sources; a reader should use `sources/1`.
   """
   def subscribe(user, %{link: link} = attrs) when is_binary(link) do
     interval = attrs[:interval] || attrs[:refresh_minutes] || @default_interval
@@ -32,7 +34,10 @@ defmodule Bonfire.Social.Import.Subscriptions do
       "last_modified" => attrs[:last_modified]
     }
 
-    existing = get_by_link(user, link)
+    instance_wide? = attrs[:scope] == :instance_wide
+
+    existing =
+      if instance_wide?, do: get_instance_wide_by_link(link), else: get_by_link(user, link)
 
     sources =
       case existing do
@@ -42,6 +47,7 @@ defmodule Bonfire.Social.Import.Subscriptions do
 
     info =
       %{"link" => link, "interval" => interval, "sources" => sources}
+      |> Map.merge(if instance_wide?, do: %{"scope" => "instance_wide"}, else: %{})
       |> mirror_first(sources)
       |> put_name(attrs[:name], existing)
 
@@ -211,19 +217,27 @@ defmodule Bonfire.Social.Import.Subscriptions do
 
   Each link is asked with the `ETag` and `Last-Modified` it last gave, and `{:ok, :not_modified}` is returned when all answer `304 Not Modified`, changing nothing. Otherwise it returns `{:ok, staged}` (the fresh staging, whose `dir` holds the queued jobs' files), or with several sources `{:ok, [staged]}`, one for each that gave a file. Either way, and when the fetch fails (`{:error, reason}`), the subscription is next due after its interval, and its last fetched time is set.
 
-  Limitations: a feed with several keys (`keys`) is imported for them all in one go; the subscription's saved options are those of the first import; it does not queue itself, a worker calls it.
+  A subscription kept for the instance (see `subscribe/2`) is imported for the instance. Once its owner may no longer block for the instance, nothing is fetched or imported, and `{:error, :not_permitted}` is returned, while its next due and last fetched times still move on, so it is not tried again at every tick.
+
+  Limitations: a feed with several keys (`keys`) is imported for them all in one go; the subscription's saved options are those of the first import; it does not queue itself, a worker calls it; a subscription kept for the instance stops syncing when its owner is no longer an admin, even when other admins remain, until one of them keeps the link again.
   """
   def sync(subscription) do
     info = data(subscription)
     owner_id = e(subscription, :created, :creator_id, nil)
     sources = sources(subscription)
+    instance_wide? = info["scope"] == "instance_wide"
 
     results =
       case Bonfire.Me.Users.by_id(owner_id) do
         {:ok, owner} ->
-          # the importing source reads the owner's settings
-          owner = repo().maybe_preload(owner, :settings)
-          Enum.map(sources, &sync_source(owner, subscription, &1))
+          if instance_wide? and Bonfire.Boundaries.can?(owner, :block, :instance) != true do
+            Enum.map(sources, fn _ -> {:error, :not_permitted} end)
+          else
+            # the importing source reads the owner's settings
+            owner = repo().maybe_preload(owner, :settings)
+            scope = if instance_wide?, do: [scope: :instance_wide], else: []
+            Enum.map(sources, &sync_source(owner, subscription, &1, scope))
+          end
 
         other ->
           Enum.map(sources, fn _ -> other end)
@@ -250,7 +264,7 @@ defmodule Bonfire.Social.Import.Subscriptions do
   end
 
   # one source of the subscription, from its own link, with the headers it last gave
-  defp sync_source(owner, subscription, entry) do
+  defp sync_source(owner, subscription, entry, scope) do
     with source when not is_nil(source) <- Bonfire.Common.Import.archive_source(entry["source"]),
          {:ok, staged} <-
            Bonfire.Common.Import.stage_archive(
@@ -260,14 +274,14 @@ defmodule Bonfire.Social.Import.Subscriptions do
            ) do
       if staged == :not_modified,
         do: staged,
-        else: import_changes(owner, source, subscription, entry, staged)
+        else: import_changes(owner, source, subscription, entry, staged, scope)
     else
       nil -> {:error, "This kind of import isn't available any more"}
       other -> other
     end
   end
 
-  defp import_changes(owner, source, subscription, info, staged) do
+  defp import_changes(owner, source, subscription, info, staged, scope) do
     keys = Enum.map(info["keys"] || [], &String.to_existing_atom/1)
     options = Enum.map(info["options"] || %{}, fn {k, v} -> {String.to_existing_atom(k), v} end)
     importable = for %{importable?: true, key: key} <- staged.items, do: key
@@ -275,7 +289,11 @@ defmodule Bonfire.Social.Import.Subscriptions do
 
     # what the feed lists, however much of it there is to import
     if picked != [] do
-      Bonfire.Common.Import.import_staged(owner, staged, [only: picked, sync: true] ++ options)
+      Bonfire.Common.Import.import_staged(
+        owner,
+        staged,
+        [only: picked, sync: true] ++ options ++ scope
+      )
     end
 
     if function_exported?(source, :sync_gone, 3),
@@ -347,12 +365,31 @@ defmodule Bonfire.Social.Import.Subscriptions do
     |> preload()
   end
 
-  @doc "The person's subscriptions, newest first."
+  @doc "The person's own subscriptions, newest first, leaving out those they keep for the instance (see `list_instance_wide/0`)."
   def list(user) do
     user
     |> query()
     |> order_by([s], desc: s.id)
     |> repo().all()
+    |> preload()
+  end
+
+  @doc """
+  The subscriptions kept for the whole instance (see `subscribe/2`), newest first, whichever admin keeps each.
+
+  Limitation: it does not check that the caller may block for the instance, so the caller must.
+  """
+  def list_instance_wide do
+    instance_wide_query()
+    |> order_by([s], desc: s.id)
+    |> repo().all()
+    |> preload()
+  end
+
+  defp get_instance_wide_by_link(link) do
+    instance_wide_query()
+    |> where([_s, x], fragment("?->>'link'", x.info) == ^link)
+    |> repo().one()
     |> preload()
   end
 
@@ -363,7 +400,14 @@ defmodule Bonfire.Social.Import.Subscriptions do
     from(s in Subscription,
       join: x in assoc(s, :extra_info),
       join: c in assoc(s, :created),
-      where: c.creator_id == ^id(user)
+      where: c.creator_id == ^id(user) and is_nil(fragment("?->>'scope'", x.info))
+    )
+  end
+
+  defp instance_wide_query do
+    from(s in Subscription,
+      join: x in assoc(s, :extra_info),
+      where: fragment("?->>'scope'", x.info) == "instance_wide"
     )
   end
 
@@ -380,8 +424,7 @@ defmodule Bonfire.Social.Import.Subscriptions do
            extra_info
            |> Bonfire.Data.Identity.ExtraInfo.changeset(%{info: merged})
            |> repo().update() do
-      {:ok,
-       get_by_link(e(subscription, :created, :creator_id, nil), merged["link"]) || subscription}
+      {:ok, get(subscription.id) || subscription}
     end
   end
 

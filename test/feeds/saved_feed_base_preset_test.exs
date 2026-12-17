@@ -100,6 +100,38 @@ defmodule Bonfire.Social.SavedFeedBasePresetTest do
     assert FeedLoader.feed_contains?(:saved_from_following, later_post, current_user: user)
   end
 
+  test "a feed saved from Public keeps the Public feed's visibility and shows only public posts",
+       %{user: user, other: other} do
+    user = save_preset(user, :public, :saved_from_public)
+
+    {:ok, base_filters} = FeedLoader.prepare_feed_filters(:public, current_user: user)
+
+    assert {:ok, filters} =
+             FeedLoader.prepare_feed_filters(:saved_from_public, current_user: user)
+
+    assert base_filters.visibility == :public
+    assert filters.feed_name == :public
+    assert filters.visibility == base_filters.visibility
+    assert :reply in List.wrap(filters.exclude_activity_types)
+
+    # what is under test is the bucket a row is in, not what a viewer's boundaries let through
+    opts = [current_user: user, skip_boundary_check: true]
+
+    public_post = post!(other, "a public post")
+
+    instance_only_post =
+      PostsFake.fake_post!(other, "local", %{post_content: %{html_body: "an instance-only post"}})
+
+    custom_post =
+      PostsFake.fake_post!(other, "mentions", %{
+        post_content: %{html_body: "a custom-boundary post"}
+      })
+
+    assert FeedLoader.feed_contains?(:saved_from_public, public_post, opts)
+    refute FeedLoader.feed_contains?(:saved_from_public, instance_only_post, opts)
+    refute FeedLoader.feed_contains?(:saved_from_public, custom_post, opts)
+  end
+
   test "a feed saved from Local shows local posts, not remote ones", %{user: user, other: other} do
     user = save_preset(user, :local, :saved_from_local)
 

@@ -544,6 +544,18 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
         end
       end
 
+      test "follow requests with a cursor that is not an id answer 400", %{conn: conn} do
+        account = Fake.fake_account!()
+        locked = Fake.fake_user!(account, %{}, request_before_follow: true)
+        api_conn = masto_api_conn(conn, user: locked, account: account)
+
+        for param <- ["max_id", "min_id", "since_id"] do
+          assert_error_sent 400, fn ->
+            get(api_conn, "/api/v1/follow_requests", %{param => "117801475302162432"})
+          end
+        end
+      end
+
       test "familiar followers of an id that is not one answer no accounts", %{api_conn: api_conn} do
         assert [%{"id" => "abc", "accounts" => []}] ==
                  api_conn

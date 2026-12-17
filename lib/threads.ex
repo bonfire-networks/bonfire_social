@@ -2222,6 +2222,8 @@ defmodule Bonfire.Social.Threads do
   - `object_or_thread_or_reply_to_id`: The object, thread, or reply ID
   - `key`: The key to use for preparation (`:thread_id` or `:reply_to_id`, default is `:thread_id`)
 
+  Limitations: when the AP row of a remote object was pruned, the id is found from the object we hold (its `Peered` canonical URI), at the cost of loading it. It returns nil for an id that is not held, and for a local object that never federated.
+
   ## Examples
 
       iex> ap_prepare("thread_123")
@@ -2245,8 +2247,8 @@ defmodule Bonfire.Social.Threads do
         ap_object.data["id"]
       else
         {:error, :not_found} ->
-          error(thread_or_reply_to_id, "Did not find the thread or reply AP object")
-          nil
+          # a remote object whose AP row was pruned is still held here, with its AP id in `peered`
+          ap_id_of_held_object(thread_or_reply_to_id)
 
         e ->
           error(e, "Error fetching the thread or reply AP object")
@@ -2258,6 +2260,24 @@ defmodule Bonfire.Social.Threads do
   def ap_prepare(thread_or_reply_to_id, _key) do
     error(thread_or_reply_to_id, "Unexpected input, cannot get the thread or reply AP object")
     nil
+  end
+
+  # Loaded with its `peered`, as `get_object_ap_id/1` wants it. Limitations: needs the federation extension, and returns nil for a local object that never federated.
+  defp ap_id_of_held_object(id) do
+    with {:ok, object} <- Bonfire.Common.Needles.get(id, skip_boundary_check: true),
+         ap_id when is_binary(ap_id) <-
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :get_object_ap_id,
+             [repo().maybe_preload(object, :peered)],
+             fallback_return: nil
+           ) do
+      ap_id
+    else
+      e ->
+        error(e, "Did not find the thread or reply AP object")
+        nil
+    end
   end
 
   @doc """
@@ -2286,8 +2306,7 @@ defmodule Bonfire.Social.Threads do
     # TODO: also take the `context` into account as thread_id
     if reply_to = reply_to_ap_id(activity_data, post_data),
       do:
-        reply_to
-        |> ActivityPub.Object.get_cached!(ap_id: ...)
+        ActivityPub.Object.get_cached!(ap_id: reply_to)
         |> debug()
   end
 
@@ -2301,6 +2320,7 @@ defmodule Bonfire.Social.Threads do
 
     thread_under_id =
       e(reply_to_ap_object, :pointer_id, nil) ||
+        held_reply_to_id(reply_to_ap_id(activity_data, post_data)) ||
         with adapter_utils when not is_nil(adapter_utils) <-
                maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils),
              {:ok, placeholder_id} <-
@@ -2315,6 +2335,18 @@ defmodule Bonfire.Social.Threads do
 
     {reply_to_ap_object, thread_under_id}
   end
+
+  # What we hold under the AP id when its AP row was pruned (`Peered`), so the reply threads under the real parent rather than under a placeholder. Limitations: nil for a nil or unknown id.
+  defp held_reply_to_id(ap_id) when is_binary(ap_id) do
+    maybe_apply(
+      Bonfire.Federate.ActivityPub.AdapterUtils,
+      :pointer_id_from_ap_object,
+      [ap_id],
+      fallback_return: nil
+    )
+  end
+
+  defp held_reply_to_id(_), do: nil
 
   @doc "The AP id of what an incoming object replies to, if anything."
   def reply_to_ap_id(activity_data, post_data) do

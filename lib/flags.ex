@@ -895,14 +895,19 @@ defmodule Bonfire.Social.Flags do
     error(activity, "Did not recognise flag activity")
   end
 
-  # a report names posts and the account, which are cached as objects and actors respectively
+  # a report names posts and the account. A post is found through its AP row, or through its `Peered` canonical URI once the AP row was pruned (`ActivityPub.Pruner`); an account through its cached actor. Limitation: an account whose actor row was pruned is not found.
   defp flagged_pointer_ids(flagged) do
     ap_id = ActivityPub.Object.get_ap_id(flagged)
 
-    with {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) <-
-           ActivityPub.Object.get_cached(ap_id: ap_id) do
-      [pointer_id]
-    else
+    case maybe_apply(
+           Bonfire.Federate.ActivityPub.AdapterUtils,
+           :pointer_id_from_ap_object,
+           [ap_id],
+           fallback_return: nil
+         ) do
+      pointer_id when is_binary(pointer_id) ->
+        [pointer_id]
+
       _ ->
         case ActivityPub.Actor.get_cached(ap_id: ap_id) do
           {:ok, %{pointer_id: pointer_id}} when is_binary(pointer_id) -> [pointer_id]

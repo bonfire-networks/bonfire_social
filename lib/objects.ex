@@ -391,6 +391,30 @@ defmodule Bonfire.Social.Objects do
 
   def query_maybe_time_limit(query, _), do: query
 
+  @doc """
+  Keeps only the activities published before `x_days` ago, by activity id, the counterpart of `query_maybe_time_limit/2`. Both together select the window between the two. `nil` (or anything that is not a number of days) leaves the query as it is.
+
+  Limitations: as `query_maybe_time_limit/2`, it goes by when the activity was created (its id), not when its object was published or edited, and the cutoff has the same 12 hours of leeway, here towards older.
+  """
+  def query_maybe_time_limit_before(query, x_days) when is_integer(x_days) and x_days >= 0 do
+    with limit_pointer when is_binary(limit_pointer) <- ulid_for_x_days_ago(x_days) do
+      where(query, [activity: activity], activity.id < ^limit_pointer)
+    else
+      e ->
+        error(e)
+        raise ArgumentError, "Invalid time limit"
+    end
+  end
+
+  def query_maybe_time_limit_before(query, x_days) when is_binary(x_days) do
+    case Types.maybe_to_integer(x_days, nil) do
+      nil -> query
+      days -> query_maybe_time_limit_before(query, days)
+    end
+  end
+
+  def query_maybe_time_limit_before(query, _), do: query
+
   def ulid_for_x_days_ago(x_days) do
     DatesTimes.past(x_days * 24 + 12, :hour)
     # |> info("from date")
@@ -559,42 +583,28 @@ defmodule Bonfire.Social.Objects do
   end
 
   # activities whose object one of these people created: a create or reply by them, where the subject is the creator, and for any other verb (a boost, a like) an object they created, read from its `created`. No top-level check: it dates from before replies had their own verb, and every reply is now stored as `:reply` (`Bonfire.Social.Acts.Threaded`, incoming ones too), so a caller that wants only posts excludes that verb
+  # creator ids, and/or origins (`:local`, `:remote`, `:any`): an object matches if any entry does
   def maybe_filter(query, {:creators, creators}, _opts) do
-    case Types.uids(creators) do
-      nil ->
-        query
+    {origins, ids} =
+      creators |> List.wrap() |> Enum.split_with(&(&1 in [:local, :remote, :any]))
 
-      ids ->
-        verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
+    scope = Bonfire.Social.Activities.origin_scope(origins)
 
-        query
-        # the same `:object_created` binding `Activities.maybe_join_creator/3` uses, so a query that already has it doesn't join it twice
-        |> proload(activity: [object: {"object_", [:created]}])
-        |> where(
-          [activity: activity, object_created: object_created],
-          (activity.verb_id in ^verb_ids and activity.subject_id in ^ids) or
-            (activity.verb_id not in ^verb_ids and object_created.creator_id in ^ids)
-        )
+    case {Types.uids(ids) || [], scope} do
+      {[], nil} -> query
+      {ids, nil} -> where_creator_ids(query, ids)
+      {ids, scope} -> where_creator_ids_or_origin(query, ids, scope)
     end
   end
 
+  # creator ids, and/or origins (`:local`, `:remote`, `:any`): each entry excludes
   def maybe_filter(query, {:exclude_creators, creators}, _opts) do
-    case Types.uids(creators) do
-      nil ->
-        query
+    {origins, ids} =
+      creators |> List.wrap() |> Enum.split_with(&(&1 in [:local, :remote, :any]))
 
-      ids ->
-        verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
-
-        query
-        |> proload(activity: [object: {"object_", [:created]}])
-        |> where(
-          [activity: activity, object_created: object_created],
-          not ((activity.verb_id in ^verb_ids and activity.subject_id in ^ids) or
-                 (activity.verb_id not in ^verb_ids and
-                    coalesce(object_created.creator_id in ^ids, false)))
-        )
-    end
+    query
+    |> exclude_creator_ids(ids)
+    |> exclude_creator_origin(Bonfire.Social.Activities.origin_scope(origins))
   end
 
   # Replaced 2026-09-27 by the clause above: creates only, and top-level only
@@ -1873,4 +1883,77 @@ defmodule Bonfire.Social.Objects do
   end
 
   def cast_language(changeset, %{locale: locale}), do: cast_language(changeset, locale)
+
+  defp where_creator_ids(query, ids) do
+    verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
+
+    query
+    # the same `:object_created` binding `Activities.maybe_join_creator/3` uses, so a query that already has it doesn't join it twice
+    |> proload(activity: [object: {"object_", [:created]}])
+    |> where(
+      [activity: activity, object_created: object_created],
+      (activity.verb_id in ^verb_ids and activity.subject_id in ^ids) or
+        (activity.verb_id not in ^verb_ids and object_created.creator_id in ^ids)
+    )
+  end
+
+  # the object has a `Created` row of that origin, or (when there are ids) one of those people created it. An object with no `Created` row matches no origin
+  defp where_creator_ids_or_origin(query, ids, scope) do
+    created_by_origin =
+      from(c in Bonfire.Data.Social.Created,
+        as: :included_created,
+        where: c.id == parent_as(:activity).object_id
+      )
+      |> Activities.where_origin(scope, :included_created, :creator_id)
+
+    case ids do
+      [] ->
+        where(query, exists(created_by_origin))
+
+      ids ->
+        verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
+
+        query
+        |> proload(activity: [object: {"object_", [:created]}])
+        |> where(
+          [activity: activity, object_created: object_created],
+          (activity.verb_id in ^verb_ids and activity.subject_id in ^ids) or
+            (activity.verb_id not in ^verb_ids and object_created.creator_id in ^ids) or
+            exists(created_by_origin)
+        )
+    end
+  end
+
+  defp exclude_creator_ids(query, ids) do
+    case Types.uids(ids) do
+      [_ | _] = ids ->
+        verb_ids = Bonfire.Social.Activities.families_verb_ids([:create, :reply])
+
+        query
+        |> proload(activity: [object: {"object_", [:created]}])
+        |> where(
+          [activity: activity, object_created: object_created],
+          not ((activity.verb_id in ^verb_ids and activity.subject_id in ^ids) or
+                 (activity.verb_id not in ^verb_ids and
+                    coalesce(object_created.creator_id in ^ids, false)))
+        )
+
+      _ ->
+        query
+    end
+  end
+
+  defp exclude_creator_origin(query, nil), do: query
+
+  # the object has a `Created` row of that origin (shared with the keep rules, which also probe `Created` and `Peered`). An object with no `Created` row is never excluded
+  defp exclude_creator_origin(query, scope) do
+    created_by_origin =
+      from(c in Bonfire.Data.Social.Created,
+        as: :excluded_created,
+        where: c.id == parent_as(:activity).object_id
+      )
+      |> Activities.where_origin(scope, :excluded_created, :creator_id)
+
+    where(query, [activity: activity], not exists(created_by_origin))
+  end
 end

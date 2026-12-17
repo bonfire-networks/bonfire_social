@@ -821,6 +821,32 @@ defmodule Bonfire.Social.MastoApi.TimelineTest do
 
   # Mastodon serves the public and hashtag timelines without a token, and apps browse an instance logged out; home stays sign-in only ("returns 401 when not authenticated" above) (live testing, masto-live-fixes step 1)
   describe "a guest (no token)" do
+    # a Mastodon ID from another server reached the SQL cast and crashed the query with a 500; no Accept header, as Mastodon iOS and Ice Cubes send it
+    test "paging the public timeline with an ID from another server answers a JSON 400", %{
+      conn: conn
+    } do
+      for param <- ["max_id", "min_id", "since_id"] do
+        {status, _headers, body} =
+          assert_error_sent 400, fn ->
+            get(conn, "/api/v1/timelines/public", %{param => "117801475302162432"})
+          end
+
+        assert status == 400
+        assert %{"error" => _, "error_description" => description} = Jason.decode!(body)
+        assert description =~ param, "the error names #{param}"
+      end
+    end
+
+    test "paging the public timeline with a UID that is not in it answers a page", %{conn: conn} do
+      response =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> get("/api/v1/timelines/public", %{"max_id" => Needle.UID.generate()})
+        |> json_response(200)
+
+      assert is_list(response)
+    end
+
     test "reads the public timeline and sees a public post", %{conn: conn} do
       author = Fake.fake_user!()
 

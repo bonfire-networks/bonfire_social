@@ -11,6 +11,11 @@ defmodule Bonfire.Social.FeedFilters do
   alias FeedFilters.StringList
   alias FeedFilters.AtomOrStringList
 
+  # the values of the origin keys (`exclude_interacted`, `exclude_threads`, `exclude_followed_by`, and `exclude_creators` beside creator ids)
+  @origins [:local, :remote, :any]
+  # the values of `visibility`
+  @visibilities [:public, :local_instance_only, :custom_boundaries]
+
   @primary_key false
   typed_embedded_schema do
     field :feed_name, Bonfire.Social.FeedFilters.Atom, default: :custom
@@ -49,7 +54,8 @@ defmodule Bonfire.Social.FeedFilters do
     # asks by where they stand. A list, since statuses combine; `:pending` also keeps what is not an ask, which has no request row, so it can quiet a mixed feed as well as narrow a list of asks
     field :request_status, {:array, Ecto.Enum}, values: [:pending, :accepted, :ignored]
 
-    field :objects, StringList
+    # keeps these objects, and/or objects of an origin. A list that mixes both works: an activity matches if any entry does. A string is an object id; `:local`, `:remote` or `:any` is an origin, by whether the object itself has a `Peered` row (remote) or not (local), and `:any` keeps everything. Unlike `creators`, it judges the object, not who made it. Limit: each origin costs one `Peered` probe per row. Alternative: `creators` to judge by who made the object
+    field :objects, AtomOrStringList
     field :exclude_objects, StringList
 
     field :object_types, AtomOrStringList
@@ -59,8 +65,11 @@ defmodule Bonfire.Social.FeedFilters do
     # TODO: clearer name? also moves with events, wherever they end up living (`lib/events/` here today): same two halves, a config declaration for `Exto` and a `Bonfire.Common.FeedFilterModule` implementation for the query
     field :object_categories, AtomOrStringList
 
-    field :creators, StringList
-    field :exclude_creators, StringList
+    # keeps what these people created, and/or what people of an origin created. A list that mixes both works: an object matches if any entry does. A string is a creator id; `:local`, `:remote` or `:any` is an origin, by whether the object's creator has a `Peered` row (remote) or not (local), and `:any` keeps everything that has a creator. Limits: an object with no `Created` row never matches an origin, as nothing says who made it, so `[:remote]` keeps only provably remote objects (and `[:local]` only provably local ones). An origin is judged on the object's creator (`Created`), not on the activity's subject, so a remote boost of a local post is not "created by" a remote user (creator ids, by contrast, match a create or reply by their subject). Each origin costs one `Created` + `Peered` probe per row. Alternative: `subjects` / `origin` to judge by who did the activity. See also `exclude_creators`
+    field :creators, AtomOrStringList
+
+    # leaves out what these people created, and/or what people of an origin created. A list that mixes both works: each entry excludes. A string is a creator id; `:local`, `:remote` or `:any` is an origin, by whether the object's creator has a `Peered` row (remote) or not (local), and `:any` leaves out everything that has a creator. Limits: an object with no `Created` row is never left out by an origin, as nothing says who made it, so it is not a way to keep only provably remote objects. An origin is judged on the object's creator (`Created`), not on the activity's subject, so a remote boost of a local post is not "created by" a remote user. Alternative: `exclude_subjects` / `subject_types` to judge by who did the activity. The keep rules below take the same origins
+    field :exclude_creators, AtomOrStringList
 
     # replies by whose posts they sit below: one of these people wrote any post above the reply in its thread (its `Replied.path`), so the post it answers, the thread's root, or anything between. `creators` can't say this, since it is who wrote the reply. The Replies chip asks for `:me`, which is what tells a reply to me from one a bell on someone else's thread brought
     field :reply_to_creators, StringList
@@ -74,7 +83,24 @@ defmodule Bonfire.Social.FeedFilters do
     #  can be :local, :remote, or ID(s) or domain name(s) of remote instance(s)
     field :origin, AtomOrStringList
 
+    # Keep rules, for leaving out what some origin cares about (eg. when picking old remote content to prune). Each takes `:local`, `:remote` or `:any` (a list of them too: both origins is `:any`), and names who did the thing: "local" is a character with no `Peered` row, "remote" one with a `Peered` row, and `:any` skips that test, so it is the cheapest. They are `NOT EXISTS` probes over `Edge`, `Replied` and `Created`, so on a big instance they cost more than the other filters. Other values are a changeset error. See also `exclude_creators` above, which takes the same origins.
+
+    # leaves out activities whose object someone of that origin liked, boosted, bookmarked or pinned (an `Edge` of one of those kinds on it from that origin's subject), quoted (a post by a creator of that origin tagged with it, other than the object's own creator), or replied to (a `Replied` row pointing at it, whose creator is of that origin). Activity by the object's own creator does not count (their own like, boost, bookmark, pin, quote or reply), so it means "other people". Not counted as an interaction: flagging it, or following its author. Limit: an object with no `Created` row has no creator to ignore. Cost: each matching edge or reply row adds one `Created` lookup by id. Also limit: a like or boost by a remote user is only held when it reached us.
+    field :exclude_interacted, AtomOrStringList
+
+    # leaves out activities whose object is in a thread (`Replied.thread_id`, or the object's own id when it has no `Replied` row) that has any object created by someone of that origin, including the thread's opener, other than the object's own creator (so it means "other people in the thread"). Cost: one extra `Created` lookup by id per row. Limit: an object whose thread root we hold no `Created` row for can only be judged by the replies we hold, and `:remote` leaves out every thread opened by a remote post.
+    field :exclude_threads, AtomOrStringList
+
+    # leaves out activities whose subject is followed by someone of that origin (a `Follow` edge to the subject from that origin's subject). Limit: a follow request still pending is an edge too, so counts as followed.
+    field :exclude_followed_by, AtomOrStringList
+
+    # keeps only activities in the feed buckets of that boundary: `:public` (guest, local public, remote public), `:local_instance_only`, `:custom_boundaries` (local and remote), or a list of them. It is a `fp.feed_id IN` on the feed row already joined, so it is cheap, and with `origin` of `:local` or `:remote` it is one `IN` over the intersection of both. Limit: the buckets are only written under feed addressing, and the intersection with `origin` is only made under `feed_origin_strategy: :addressed`; under `:or_filter` it is a plain `IN` of the buckets (legacy feeds included: guest, local, activity_pub) and `origin` filters on its own, so a row a legacy feed holds may be matched by the wrong bucket. Also limit: it narrows the viewer's boundaries, it does not replace them (an admin skipping boundary checks still gets only what is in the buckets), and a row written only to a user's inbox or a group's outbox is in no bucket, so it is never in a `visibility` feed. Alternative: `feed_ids`, to name the buckets by id.
+    field :visibility, AtomOrStringList
+
     field :time_limit, :integer, default: nil
+
+    # only what was published before N days ago (by activity id, as `time_limit`); with `time_limit` too, the window between the two. Not affected by `dedup_by_thread`, which windows `time_limit` on a thread's latest activity
+    field :time_limit_before, :integer, default: nil
 
     # when things happen (objects with the `time_span` mixin, eg. events), unlike `time_limit`, which is when they were published: which side of now, and a range of start times (in UTC: the UI works out "today" or "this weekend" in the viewer's time zone)
     field :time_span, Ecto.Enum,
@@ -116,10 +142,6 @@ defmodule Bonfire.Social.FeedFilters do
     field :dedup_by_thread, :boolean, default: false
     field :dedup_replies_by_parent, :boolean, default: false
 
-    # Pagination fields for Mastodon API compatibility
-    field :id_before, :string
-    field :id_after, :string
-
     # what an extension adds to this struct from its own config, declared the way a data schema's fields and assocs are (`config :bonfire_social, Bonfire.Social.FeedFilters, field: [my_filter: {:boolean, default: nil}]`). Read at compile time, so a change to that config needs this dep rebuilt, and a field arrives without the typespec the ones above carry. A field declared here is validated and carried; making it *filter* takes a handler as well
     Exto.flex_schema(:bonfire_social)
   end
@@ -130,6 +152,16 @@ defmodule Bonfire.Social.FeedFilters do
   Derived rather than listed, since it is extensible.
   """
   def supported_filters, do: __schema__(:fields)
+
+  # a change to a key that only takes some values is an error for any other
+  defp validate_values(changeset, key, allowed) do
+    validate_change(changeset, key, fn _, values ->
+      case Enum.reject(List.wrap(values), &(&1 in allowed)) do
+        [] -> []
+        invalid -> [{key, "must be one of #{inspect(allowed)}, not #{inspect(invalid)}"}]
+      end
+    end)
+  end
 
   @doc """
   Creates a changeset for feed filters.
@@ -155,7 +187,12 @@ defmodule Bonfire.Social.FeedFilters do
     )
     # |> validate_length(:feed_ids, min: 1, message: "must have at least one feed ID")
     # |> validate_length(:tags, min: 1, message: "must have at least one tag")
+    |> validate_values(:exclude_interacted, @origins)
+    |> validate_values(:exclude_threads, @origins)
+    |> validate_values(:exclude_followed_by, @origins)
+    |> validate_values(:visibility, @visibilities)
     |> validate_number(:time_limit, greater_than_or_equal_to: 0)
+    |> validate_number(:time_limit_before, greater_than_or_equal_to: 0)
 
     # |> validate_required([:feed_name])
     # |> validate_exclusion(:feed_name, [nil])

@@ -7,6 +7,12 @@ config :bonfire_common,
 config :bonfire_social,
   enabled: true
 
+# how many activities a bulk delete (or prune) job loads and deletes per page
+config :bonfire_social, Bonfire.Social.BulkDelete,
+  page_size: 100,
+  # a remote prune selects posts older than this many days unless told otherwise
+  remote_older_than_days: 180
+
 config :bonfire,
   verb_families: [
     reply: [:reply, :respond, :annotate],

@@ -390,8 +390,11 @@ defmodule Bonfire.Social.Boosts do
              pointer: subject || e(boost.edge, :subject, nil) || e(boost.edge, :subject_id, nil)
            ),
          {:ok, object} <-
-           ActivityPub.Object.get_cached(
-             pointer: e(boost.edge, :object, nil) || e(boost.edge, :object_id, nil)
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :ap_object_for_federation,
+             [e(boost.edge, :object, nil) || e(boost.edge, :object_id, nil)],
+             fallback_return: {:error, :not_found}
            ) do
       # only the booster's own instance can undo their boost, so an incoming `Undo` isn't sent back out as them; `== false` because `local` is nil on a tombstoned actor
       if booster.local == false,
@@ -438,7 +441,12 @@ defmodule Bonfire.Social.Boosts do
            end),
          # separated from the actor lookup so a miss says WHICH of the two is missing: they fail for entirely different reasons
          {:ok, object} <-
-           ActivityPub.Object.get_cached(pointer: boosted)
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :ap_object_for_federation,
+             [boosted],
+             fallback_return: {:error, :not_found}
+           )
            |> tap(fn
              {:ok, _} ->
                nil
@@ -513,13 +521,12 @@ defmodule Bonfire.Social.Boosts do
         %{data: %{"type" => "Undo"}} = _activity,
         %{data: %{"object" => boosted_object}} = _object
       ) do
-    with {:ok, object} <-
-           ActivityPub.Object.get_cached(ap_id: boosted_object),
-         {:ok, pointable} <-
-           Utils.maybe_apply(
+    with {:ok, pointable} <-
+           maybe_apply(
              Bonfire.Federate.ActivityPub.AdapterUtils,
-             :return_pointable,
-             [object, [current_user: creator, verbs: [:boost]]]
+             :undone_pointable,
+             [creator, boosted_object, :boost],
+             fallback_return: {:error, :not_found}
            ) do
       # the `Undo` being applied IS the federated one (from another server, or posted by a local actor through C2S), so applying it sends nothing more
       unboost(creator, pointable, skip_boundary_check: true, skip_federation: true)

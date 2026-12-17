@@ -823,8 +823,6 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
         :time_limit,
         :sort_by,
         :sort_order,
-        :id_before,
-        :id_after,
         :preload,
         :skip_current_user_preload,
         :show_objects_only_once,
@@ -903,16 +901,6 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
       field(:sort_order, :sort_order,
         default_value: :desc,
         description: "Sort in ascending or descending order"
-      )
-
-      field(:id_before, :string,
-        description:
-          "Filter activities with ID less than this (for Mastodon max_id pagination compatibility)"
-      )
-
-      field(:id_after, :string,
-        description:
-          "Filter activities with ID greater than this (for Mastodon since_id/min_id pagination compatibility)"
       )
 
       field(:preload, list_of(:string),

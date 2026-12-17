@@ -416,8 +416,11 @@ defmodule Bonfire.Social.Likes do
     with {:ok, liker} <-
            ActivityPub.Actor.get_cached(pointer: subject || like.edge.subject_id),
          {:ok, object} <-
-           ActivityPub.Object.get_cached(
-             pointer: e(like.edge, :object, nil) || like.edge.object_id
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :ap_object_for_federation,
+             [e(like.edge, :object, nil) || like.edge.object_id],
+             fallback_return: {:error, :not_found}
            ) do
       # only the liker's own instance can undo their like, so an incoming `Undo` isn't sent back out as them; `== false` because `local` is nil on a tombstoned actor
       if liker.local == false,
@@ -438,8 +441,11 @@ defmodule Bonfire.Social.Likes do
     with {:ok, liker} <-
            ActivityPub.Actor.get_cached(pointer: subject || like.edge.subject_id),
          {:ok, object} <-
-           ActivityPub.Object.get_cached(
-             pointer: e(like.edge, :object, nil) || like.edge.object_id
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :ap_object_for_federation,
+             [e(like.edge, :object, nil) || like.edge.object_id],
+             fallback_return: {:error, :not_found}
            ) do
       ActivityPub.like(%{actor: liker, object: object, pointer: uid(like)})
     else
@@ -512,13 +518,11 @@ defmodule Bonfire.Social.Likes do
         %{data: %{"type" => "Undo"}} = _activity,
         %{data: %{"object" => liked_object}} = _object
       ) do
-    with {:ok, object} <-
-           ActivityPub.Object.get_cached(ap_id: liked_object),
-         {:ok, pointable} <-
+    with {:ok, pointable} <-
            maybe_apply(
              Bonfire.Federate.ActivityPub.AdapterUtils,
-             :return_pointable,
-             [object, [current_user: liker, verbs: [:like]]],
+             :undone_pointable,
+             [liker, liked_object, :like],
              fallback_return: {:error, :not_found}
            ),
          # the `Undo` being applied IS the federated one (from another server, or posted by a local actor through C2S), so applying it sends nothing more as the liker, though a group we host still passes it on (`Incoming`)

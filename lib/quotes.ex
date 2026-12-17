@@ -859,27 +859,39 @@ defmodule Bonfire.Social.Quotes do
     quoted_object_creator_id =
       e(quoted_object, :created, :creator_id, nil) || id(quoted_object)
 
-    with {:ok, quote_ap_object} <- ActivityPub.Object.get_cached(pointer: quote_post),
-         {:ok, quoted_ap_object} <- ActivityPub.Object.get_cached(pointer: quoted_object),
+    quote_post = repo().maybe_preload(quote_post, :peered)
+    quoted_object = repo().maybe_preload(quoted_object, :peered)
+
+    with quote_ap_id when is_binary(quote_ap_id) <-
+           maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :get_object_ap_id, [quote_post],
+             fallback_return: nil
+           ),
+         quoted_ap_id when is_binary(quoted_ap_id) <-
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :get_object_ap_id,
+             [quoted_object],
+             fallback_return: nil
+           ),
          {:ok, quoted_actor} <- ActivityPub.Actor.get_cached(pointer: quoted_object_creator_id) do
       cond do
         # Check that authorization references correct objects
-        auth_data["interactingObject"] != quote_ap_object.data["id"] ->
+        auth_data["interactingObject"] != quote_ap_id ->
           error(
             auth_data["interactingObject"],
             "authorization object does not match quote post ID"
           )
 
-          error(quote_ap_object.data["id"], "Quote post ID does not match authorization object")
+          error(quote_ap_id, "Quote post ID does not match authorization object")
 
-        auth_data["interactionTarget"] != quoted_ap_object.data["id"] ->
+        auth_data["interactionTarget"] != quoted_ap_id ->
           error(
             auth_data["interactionTarget"],
             "authorization target does not match quote post ID"
           )
 
           error(
-            quoted_ap_object.data["id"],
+            quoted_ap_id,
             "Quoted object ID does not match authorization target"
           )
 
@@ -929,8 +941,14 @@ defmodule Bonfire.Social.Quotes do
                  e(quote_post, :created, :creator_id, nil)
            )
            |> info("quote_actor"),
+         # refetched when its AP row was pruned (`ActivityPub.Pruner`) but we still hold the post
          {:ok, ap_quoted_object} <-
-           ActivityPub.Object.get_cached(pointer: quoted_object)
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :ap_object_for_federation,
+             [quoted_object],
+             fallback_return: {:error, :not_found}
+           )
            |> info("quoted_object for #{inspect(quoted_object)}"),
          {:ok, instrument} <-
            ActivityPub.Object.get_cached(pointer: id(quote_post))
@@ -1057,6 +1075,26 @@ defmodule Bonfire.Social.Quotes do
     end
   end
 
+  @doc """
+  The Bonfire object (with `peered` loaded) that the AP id of a quoted object stands for, found from its AP row or, once `ActivityPub.Pruner` deleted that, from its `Peered` canonical URI. Returns `{:ok, object}` or `{:error, :not_found}`.
+
+  Limitations: only finds objects Bonfire holds (a remote one it never ingested is not fetched), and loads without a boundary check, so it is for activities already addressed to us.
+  """
+  def quoted_object_by_ap_id(ap_id) do
+    with pointer_id when is_binary(pointer_id) <-
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :pointer_id_from_ap_object,
+             [ap_id],
+             fallback_return: nil
+           ),
+         {:ok, object} <- Bonfire.Common.Needles.get(pointer_id, skip_boundary_check: true) do
+      {:ok, repo().maybe_preload(object, :peered)}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
   def ap_receive_activity(
         _subject,
         %{data: %{"type" => "Accept"}} = accept_activity,
@@ -1081,11 +1119,10 @@ defmodule Bonfire.Social.Quotes do
            |> repo().maybe_preload(pointer: [:created])
            |> info("Found local quote post"),
          {:ok, quoted_object} <-
-           ActivityPub.Object.get_cached(ap_id: quoted_object_id)
-           |> repo().maybe_preload([:pointer])
+           quoted_object_by_ap_id(quoted_object_id)
            |> info("loaded quoted object"),
          {:ok, local_quote_post} <-
-           accept_quote(local_quote_post.pointer, quoted_object.pointer,
+           accept_quote(local_quote_post.pointer, quoted_object,
              incoming: true,
              request_activity: request_activity,
              quote_authorization: quote_authorization,
@@ -1121,16 +1158,14 @@ defmodule Bonfire.Social.Quotes do
            |> repo().maybe_preload(pointer: [:created])
            |> info("Found local quote post"),
          {:ok, quoted_object} <-
-           ActivityPub.Object.get_cached(ap_id: quoted_object_id)
-           |> repo().maybe_preload([:pointer])
-           #  |> repo().maybe_preload(pointer: [:created])
+           quoted_object_by_ap_id(quoted_object_id)
            |> info("loaded quoted object"),
          # quoted_object_creator = e(quoted_object, :pointer, :created, :creator, nil) || e(quoted_object, :pointer, :created, :creator_id, nil),
          #  quote_post_creator =
          #    e(local_quote_post, :pointer, :created, :creator, nil) ||
          #      e(local_quote_post, :pointer, :created, :creator_id, nil),
          {:ok, updated_quote_post} <-
-           reject_quote(local_quote_post.pointer, quoted_object.pointer)
+           reject_quote(local_quote_post.pointer, quoted_object)
            |> info("Updated local quote post with rejection") do
       {:ok, updated_quote_post}
     else

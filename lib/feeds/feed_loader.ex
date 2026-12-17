@@ -27,6 +27,17 @@ defmodule Bonfire.Social.FeedLoader do
 
   # which verbs aggregate comes from the notification categories now (`aggregated_verb_ids/0`)
   # @like_verb_id "11KES1ND1CATEAM11DAPPR0VA1"
+  # the feeds whose scope is a set of buckets, and so can be told by `visibility` instead
+  @bucket_feed_names [
+    :custom,
+    :explore,
+    :local,
+    :remote,
+    :public,
+    :local_instance_only,
+    :custom_boundaries
+  ]
+
   @boost_verb_id "300ST0R0RANN0VCEANACT1V1TY"
   @reply_verb_id "71TCREAT1NGA11NKEDRESP0NSE"
 
@@ -229,7 +240,7 @@ defmodule Bonfire.Social.FeedLoader do
 
   def feed({feed_name, feed_id_or_ids}, opts)
       when is_atom(feed_name) and not is_nil(feed_name) and is_list(opts) do
-    # Merge all filters (including id_before, id_after, etc.) with feed_name
+    # Merge all filters with feed_name
     filters =
       if is_map(feed_id_or_ids) do
         Map.put(feed_id_or_ids, :feed_name, feed_name)
@@ -666,9 +677,13 @@ defmodule Bonfire.Social.FeedLoader do
        when is_atom(feed_name) and not is_nil(feed_name) do
     debug(feed_name, "Starting feed with name")
 
+    # a bucket feed (or a custom one) with a `visibility` is scoped by that filter alone (see `apply_visibility/3`), not by the buckets its name stands for
     {feed_ids, opts} =
-      feed_ids_and_opts(feed_name, opts)
-      |> debug("feed_ids_and_opts")
+      if feed_name in @bucket_feed_names and e(filters, :visibility, nil) not in [nil, []],
+        do: {nil, opts},
+        else: feed_ids_and_opts(feed_name, opts)
+
+    debug(feed_ids, "feed_ids_and_opts")
 
     # Fall back to filters.feed_ids or opts[:feed_ids] when the named feed didn't resolve to any IDs
     # (e.g. preset names like :recent_discussions are not registered named feeds, but a caller may still want to scope the preset to specific feed_ids — like a group's outbox)
@@ -1846,6 +1861,8 @@ defmodule Bonfire.Social.FeedLoader do
       |> Map.split(priority_filters_ordered)
       |> debug("filters to apply")
 
+    {query, remaining} = apply_visibility(query, remaining, opts)
+
     query
     |> do_apply_filters(priority_filters_ordered, to_run_first, opts)
     |> proload(activity: [:object])
@@ -1873,6 +1890,27 @@ defmodule Bonfire.Social.FeedLoader do
     query
     # end
   end
+
+  # `visibility` is one `fp.feed_id IN` over its buckets. With an `origin` of `:local` or `:remote` under `feed_origin_strategy: :addressed`, it is the intersection of the two lists, and the origin filter is not applied again (it would add a second `IN` on the same row). Under `:or_filter` or with instances as origin, the origin filter stays and applies on its own.
+  defp apply_visibility(query, %{visibility: visibility} = filters, opts)
+       when visibility not in [nil, []] do
+    ids = Feeds.visibility_feed_ids(visibility)
+
+    addressed? =
+      Bonfire.Common.Config.get([Bonfire.Social.Feeds, :feed_origin_strategy], :or_filter) ==
+        :addressed
+
+    origin_ids = if addressed?, do: Feeds.origin_feed_ids(e(filters, :origin, nil), opts)
+
+    {ids, filters} =
+      if origin_ids,
+        do: {Enum.filter(ids, &(&1 in origin_ids)), Map.drop(filters, [:origin])},
+        else: {ids, filters}
+
+    {where(query, [fp], fp.feed_id in ^ids), Map.drop(filters, [:visibility])}
+  end
+
+  defp apply_visibility(query, filters, _opts), do: {query, filters}
 
   defp do_apply_filters(query, filter_keys, filter_map, opts) do
     Enum.reduce(filter_keys, query, fn filter_key, query ->
@@ -1923,6 +1961,9 @@ defmodule Bonfire.Social.FeedLoader do
         )
       end
     end)
+    |> Objects.query_maybe_time_limit_before(
+      e(filters, :time_limit_before, nil) || opts[:time_limit_before]
+    )
     |> debug("query_optional_extras result")
   end
 
@@ -2153,7 +2194,11 @@ defmodule Bonfire.Social.FeedLoader do
   end
 
   @doc """
-  Returns the count of items in a feed based on given filters and options.
+  Returns the number of distinct activities a feed with the given filters and options selects.
+
+  It builds the query as `feed_filtered/3` does (the same base, filters and boundaries, but no pagination), so the count matches the rows the feed pages through.
+
+  Limitations: pass filters already prepared by `prepare_filters_and_opts/3` if they carry `object_types` or default exclusions, as `feed_filtered/3` does itself. It is as expensive as the feed query, as there is no cached count. It counts activities, not distinct objects.
 
   ## Examples
 
@@ -2161,12 +2206,13 @@ defmodule Bonfire.Social.FeedLoader do
       10
   """
   def count(filters \\ [], opts \\ []) do
-    query(filters, opts, opts[:query] || default_query(opts))
+    query_extras(opts[:query], filters, opts)
+    |> Activities.as_permitted_for(opts)
     |> Ecto.Query.exclude(:select)
-    # |> Ecto.Query.exclude(:distinct)
+    |> Ecto.Query.exclude(:distinct)
     |> Ecto.Query.exclude(:preload)
     |> Ecto.Query.exclude(:order_by)
-    ~> select(count())
+    ~> select([activity: activity], count(activity.id, :distinct))
     ~> debug()
     ~> repo().one()
   end
@@ -2502,10 +2548,10 @@ defmodule Bonfire.Social.FeedLoader do
   ## Examples
 
       # 1: Retrieve a preset feed without parameters
-      iex> {:ok, %{feed_name: :local}} = preset_feed_filters(:local, [])
+      iex> {:ok, %{origin: :local}} = preset_feed_filters(:local, [])
 
       # 1: Retrieve a preset feed without parameters
-      iex> {:ok, %{feed_name: :local}} =preset_feed_filters(:local, [])
+      iex> {:ok, %{origin: :local}} =preset_feed_filters(:local, [])
 
       # 2: Retrieve a preset feed with parameters
       iex> {:ok, %{subjects: ["alice"]}} = preset_feed_filters(:user_activities, [by: "alice"])

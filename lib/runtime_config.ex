@@ -394,7 +394,8 @@ defmodule Bonfire.Social.RuntimeConfig do
           built_in: true,
           description: l("All activities"),
           filters: %FeedFilters{
-            feed_name: :explore,
+            # every bucket, which is what explore lists (the guest bucket and the legacy ids included)
+            visibility: [:public, :local_instance_only, :custom_boundaries],
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
           exclude_from_nav: false,
@@ -435,7 +436,8 @@ defmodule Bonfire.Social.RuntimeConfig do
           built_in: true,
           description: l("Posts and conversations from people on this server."),
           filters: %FeedFilters{
-            feed_name: :local,
+            # every bucket, narrowed to the local ones by `origin`
+            visibility: [:public, :local_instance_only, :custom_boundaries],
             origin: :local,
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
@@ -454,7 +456,8 @@ defmodule Bonfire.Social.RuntimeConfig do
           built_in: true,
           description: l("Remote activities from other federated instances"),
           filters: %FeedFilters{
-            feed_name: :remote,
+            # every bucket, narrowed to the remote ones by `origin`
+            visibility: [:public, :local_instance_only, :custom_boundaries],
             origin: :remote,
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
@@ -478,7 +481,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           description:
             l("Show only public activities (from this instance and the wider fediverse)"),
           filters: %FeedFilters{
-            feed_name: :public,
+            visibility: :public,
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
           exclude_from_nav: true,
@@ -497,7 +500,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           description:
             l("Activities shared only with users of this instance (not federated out)"),
           filters: %FeedFilters{
-            feed_name: :local_instance_only,
+            visibility: :local_instance_only,
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
           current_user_required: true,
@@ -516,7 +519,7 @@ defmodule Bonfire.Social.RuntimeConfig do
           built_in: true,
           description: l("Activities shared with custom boundaries (e.g. specific circles)"),
           filters: %FeedFilters{
-            feed_name: :custom_boundaries,
+            visibility: :custom_boundaries,
             exclude_activity_types: [:like, :vote, :follow, :request]
           },
           current_user_required: true,

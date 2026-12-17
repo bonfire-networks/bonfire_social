@@ -468,6 +468,49 @@ defmodule Bonfire.Social.Feeds do
   def feed_names(:explore), do: [:guest | feed_names(:local) ++ feed_names(:remote)]
 
   @doc """
+  The bucket feed ids that a `visibility` filter value (an atom, a string or a list of them) stands for: `:public` is `[:guest, :local_public, :remote_public]`, `:local_instance_only` its one bucket (it has no `feed_names/1` clause, so it is resolved as a single named feed), `:custom_boundaries` is `[:local_custom, :remote_custom]`. A list is the union.
+
+  Limit: an unknown value stands for no bucket, so a query on only it matches nothing. `FeedFilters` validation rejects those first.
+  """
+  def visibility_feed_ids(visibility) do
+    visibility
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      :public ->
+        named_feed_ids(:public)
+
+      :custom_boundaries ->
+        named_feed_ids(:custom_boundaries)
+
+      :local_instance_only ->
+        List.wrap(named_feed_id(:local_instance_only))
+
+      other ->
+        warn(other, "not a known visibility")
+        []
+    end)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  The bucket ids that an `origin` filter value reads under `feed_origin_strategy: :addressed`: a signed-in viewer reads all the buckets of the origin (legacy ids included), a guest only its public one. `nil` when the origin is not `:local` or `:remote` (eg. instances), as those are not told by a bucket.
+  """
+  def origin_feed_ids(origin, opts) do
+    origin = List.wrap(origin)
+
+    cond do
+      :local in origin ->
+        if current_user(opts), do: named_feed_ids(:local), else: [named_feed_id(:local_public)]
+
+      :remote in origin ->
+        if current_user(opts), do: named_feed_ids(:remote), else: [named_feed_id(:remote_public)]
+
+      true ->
+        nil
+    end
+  end
+
+  @doc """
   The origin×boundary bucket ids that the origin filter (`Activities.maybe_filter/3` `:origin`) covers.
 
   When a feed query carries BOTH an `origin` filter and an explicit feed-id list, these ids are stripped

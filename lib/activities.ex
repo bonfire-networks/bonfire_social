@@ -27,6 +27,7 @@ defmodule Bonfire.Social.Activities do
   # alias Bonfire.Data.Social.Replied
   alias Bonfire.Data.Social.Seen
   alias Bonfire.Data.Edges.Edge
+  alias Bonfire.Data.ActivityPub.Peered
   alias Bonfire.Data.AccessControl.Verb
   alias Bonfire.Data.Identity.User
   # alias Bonfire.Boundaries
@@ -2079,16 +2080,36 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
-  def maybe_filter(query, {:objects, object}, _opts) do
-    case Types.uid_or_uids(object) do
-      id when is_binary(id) ->
-        where(query, [activity: activity], activity.object_id == ^id)
+  # object ids, and/or origins (`:local`, `:remote`, `:any`) judged on the object's own `Peered` row: an activity matches if any entry does
+  def maybe_filter(query, {:objects, objects}, _opts) do
+    {origins, ids} =
+      objects |> List.wrap() |> Enum.split_with(&(&1 in [:local, :remote, :any]))
 
-      ids when is_list(ids) and ids != [] ->
+    objects_probe =
+      from(p in Peered, where: p.id == parent_as(:activity).object_id)
+
+    case {Types.uids(ids) || [], origin_scope(origins)} do
+      {[], nil} ->
+        query
+
+      {ids, nil} ->
         where(query, [activity: activity], activity.object_id in ^ids)
 
-      _ ->
+      {[], scope} ->
+        where_origin(query, scope, :activity, :object_id)
+
+      {_ids, :any} ->
         query
+
+      {ids, :remote} ->
+        where(query, [activity: activity], activity.object_id in ^ids or exists(objects_probe))
+
+      {ids, :local} ->
+        where(
+          query,
+          [activity: activity],
+          activity.object_id in ^ids or not exists(objects_probe)
+        )
     end
   end
 
@@ -2116,6 +2137,183 @@ defmodule Bonfire.Social.Activities do
 
   def maybe_filter(query, {:origin, origin}, opts) when not is_nil(origin),
     do: maybe_filter(query, {:origin, List.wrap(origin)}, opts)
+
+  # Keep rules: each is a `NOT EXISTS` over the activity's object (or subject), by the origin of a creator or subject (`:local` has no `Peered` row, `:remote` has one, `:any` skips the test). See `Bonfire.Social.FeedFilters` for what each key counts and its limits.
+
+  def maybe_filter(query, {key, value}, _opts)
+      when key in [:exclude_interacted, :exclude_threads, :exclude_followed_by] do
+    case origin_scope(value) do
+      nil -> query
+      scope -> exclude_by_origin(query, key, scope)
+    end
+  end
+
+  @doc """
+  The one origin a keep-rule value stands for: `:local`, `:remote` or `:any`, or `nil` when it names none (so the filter is not applied).
+
+  The value is what `FeedFilters` casts it to, a list (`[:local]`), but one atom or a string works too. Both origins together are `:any`.
+
+  ## Examples
+
+      iex> origin_scope([:local])
+      :local
+
+      iex> origin_scope("remote")
+      :remote
+
+      iex> origin_scope([:local, :remote])
+      :any
+
+      iex> origin_scope([:foo])
+      nil
+  """
+  def origin_scope(value) do
+    scopes =
+      value
+      |> List.wrap()
+      |> Enum.map(&maybe_to_atom/1)
+      |> Enum.filter(&(&1 in [:local, :remote, :any]))
+      |> Enum.uniq()
+
+    case scopes do
+      [] -> nil
+      [scope] -> scope
+      _ -> :any
+    end
+  end
+
+  @doc """
+  Keeps the rows of a (sub)query whose `field` on the named binding `as` points at a character of the given origin: `:local` has no `Peered` row, `:remote` has one, `:any` keeps every row. It is the "has / has no `Peered`" part the keep rules share.
+
+  Limit: a row whose `field` is `nil` counts as local, as nothing proves it is remote. `as` has to be a named binding of the query it is applied to, as the `Peered` probe is a subquery correlated to it.
+  """
+  def where_origin(query, :any, _as, _field), do: query
+
+  def where_origin(query, :local, as, field) do
+    where(query, not exists(from(p in Peered, where: p.id == field(parent_as(^as), ^field))))
+  end
+
+  def where_origin(query, :remote, as, field) do
+    where(query, exists(from(p in Peered, where: p.id == field(parent_as(^as), ^field))))
+  end
+
+  defp exclude_by_origin(query, :exclude_interacted, scope) do
+    edge_table_ids =
+      [
+        Bonfire.Data.Social.Like,
+        Bonfire.Data.Social.Boost,
+        Bonfire.Data.Social.Bookmark,
+        Bonfire.Data.Social.Pin
+      ]
+      |> Enum.map(&Types.table_id/1)
+
+    # a like, boost, bookmark or pin on the object by a subject of the origin, other than the object's own creator
+    edge =
+      from(e in Edge,
+        as: :keep_edge,
+        where: e.object_id == parent_as(:activity).object_id and e.table_id in ^edge_table_ids,
+        where:
+          not exists(
+            from(oc in Bonfire.Data.Social.Created,
+              where:
+                oc.id == parent_as(:keep_edge).object_id and
+                  oc.creator_id == parent_as(:keep_edge).subject_id
+            )
+          )
+      )
+      |> where_origin(scope, :keep_edge, :subject_id)
+
+    # a post by a creator of the origin quoting the object (`Tagged` with it), other than the object's own creator
+    quote_post =
+      from(t in Bonfire.Tag.Tagged,
+        as: :keep_quote,
+        join: c in Bonfire.Data.Social.Created,
+        as: :keep_quote_created,
+        on: c.id == t.id,
+        where: t.tag_id == parent_as(:activity).object_id,
+        where:
+          not exists(
+            from(oc in Bonfire.Data.Social.Created,
+              where:
+                oc.id == parent_as(:keep_quote).tag_id and
+                  oc.creator_id == parent_as(:keep_quote_created).creator_id
+            )
+          )
+      )
+      |> where_origin(scope, :keep_quote_created, :creator_id)
+
+    # a reply to the object by a creator of the origin, other than the object's own creator
+    reply =
+      from(r in Bonfire.Data.Social.Replied,
+        as: :keep_reply,
+        join: c in Bonfire.Data.Social.Created,
+        as: :keep_reply_created,
+        on: c.id == r.id,
+        left_join: oc in Bonfire.Data.Social.Created,
+        on: oc.id == r.reply_to_id,
+        where: r.reply_to_id == parent_as(:activity).object_id,
+        where: is_nil(oc.creator_id) or oc.creator_id != c.creator_id
+      )
+      |> where_origin(scope, :keep_reply_created, :creator_id)
+
+    where(
+      query,
+      [activity: activity],
+      not exists(edge) and not exists(quote_post) and not exists(reply)
+    )
+  end
+
+  defp exclude_by_origin(query, :exclude_threads, scope) do
+    # the object's thread is its `Replied.thread_id`, or itself when it has no `Replied` row (it opens a thread). Left join, not correlated to the replies searched, so each probe is one lookup by thread id
+    in_thread_by_origin =
+      from(r in Bonfire.Data.Social.Replied,
+        as: :keep_thread_reply,
+        join: c in Bonfire.Data.Social.Created,
+        as: :keep_thread_created,
+        on: c.id == r.id,
+        left_join: own in Bonfire.Data.Social.Replied,
+        as: :keep_thread_own,
+        on: own.id == parent_as(:activity).object_id,
+        left_join: oc in Bonfire.Data.Social.Created,
+        on: oc.id == parent_as(:activity).object_id,
+        where: r.thread_id == coalesce(own.thread_id, parent_as(:activity).object_id),
+        where: is_nil(oc.creator_id) or oc.creator_id != c.creator_id
+      )
+      |> where_origin(scope, :keep_thread_created, :creator_id)
+
+    # the thread's opener, which may have no `Replied` row of its own
+    opener_by_origin =
+      from(c in Bonfire.Data.Social.Created,
+        as: :keep_opener_created,
+        left_join: own in Bonfire.Data.Social.Replied,
+        as: :keep_opener_own,
+        on: own.id == parent_as(:activity).object_id,
+        left_join: oc in Bonfire.Data.Social.Created,
+        on: oc.id == parent_as(:activity).object_id,
+        where: c.id == coalesce(own.thread_id, parent_as(:activity).object_id),
+        where: is_nil(oc.creator_id) or oc.creator_id != c.creator_id
+      )
+      |> where_origin(scope, :keep_opener_created, :creator_id)
+
+    where(
+      query,
+      [activity: activity],
+      not exists(in_thread_by_origin) and not exists(opener_by_origin)
+    )
+  end
+
+  defp exclude_by_origin(query, :exclude_followed_by, scope) do
+    follow_table_id = Types.table_id(Bonfire.Data.Social.Follow)
+
+    followed_by_origin =
+      from(e in Edge,
+        as: :keep_follow,
+        where: e.object_id == parent_as(:activity).subject_id and e.table_id == ^follow_table_id
+      )
+      |> where_origin(scope, :keep_follow, :subject_id)
+
+    where(query, [activity: activity], not exists(followed_by_origin))
+  end
 
   # TODO? put somewhere more relevant:
 

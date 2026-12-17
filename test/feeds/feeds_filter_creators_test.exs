@@ -85,6 +85,133 @@ defmodule Bonfire.Social.FeedsFilterCreatorsTest do
     assert in?(posts, their_post, me)
   end
 
+  describe "creators with an origin" do
+    setup do
+      far = Fake.fake_user!()
+
+      {:ok, _} =
+        Bonfire.Federate.ActivityPub.Peered.save_canonical_uri(
+          far,
+          "https://far-away.local/actors/far"
+        )
+
+      far_post = fake_post!(far, "public", %{post_content: %{html_body: "a post from afar"}})
+
+      {:ok, far: far, far_post: far_post}
+    end
+
+    test ":remote keeps what a remote person created, :local what a local one did", %{
+      me: me,
+      my_post: my_post,
+      their_post: their_post,
+      far_post: far_post
+    } do
+      # control: all three are there without the key
+      all = feed(me, %{activity_types: [:create]})
+      assert in?(all, my_post, me)
+      assert in?(all, their_post, me)
+      assert in?(all, far_post, me)
+
+      remote = feed(me, %{activity_types: [:create], creators: [:remote]})
+      assert in?(remote, far_post, me)
+      refute in?(remote, my_post, me)
+      refute in?(remote, their_post, me)
+
+      local = feed(me, %{activity_types: [:create], creators: [:local]})
+      refute in?(local, far_post, me)
+      assert in?(local, my_post, me)
+      assert in?(local, their_post, me)
+    end
+
+    test ":any keeps everything that has a creator, and the string form works", %{
+      me: me,
+      my_post: my_post,
+      far_post: far_post
+    } do
+      any = feed(me, %{activity_types: [:create], creators: [:any]})
+      assert in?(any, my_post, me)
+      assert in?(any, far_post, me)
+
+      as_string = feed(me, %{activity_types: [:create], creators: "remote"})
+      assert in?(as_string, far_post, me)
+      refute in?(as_string, my_post, me)
+    end
+
+    test "a list mixes origins and creator ids, an object matching if any entry does", %{
+      me: me,
+      my_post: my_post,
+      their_post: their_post,
+      far_post: far_post
+    } do
+      mixed = feed(me, %{activity_types: [:create], creators: [id(me), :remote]})
+      assert in?(mixed, my_post, me)
+      assert in?(mixed, far_post, me)
+      refute in?(mixed, their_post, me)
+    end
+
+    test "with boosts, :remote keeps a boost of a remote person's post", %{
+      me: me,
+      far_post: far_post,
+      my_post: my_post
+    } do
+      {:ok, _} = Boosts.boost(Fake.fake_user!(), far_post)
+
+      boosts = feed(me, %{activity_types: [:boost], creators: [:remote]})
+      assert in?(boosts, far_post, me)
+      refute in?(boosts, my_post, me)
+    end
+  end
+
+  describe "exclude_creators with an origin" do
+    test ":local drops what local people created, :remote leaves it", %{
+      me: me,
+      my_post: my_post,
+      their_post: their_post
+    } do
+      # control: both are there without the key
+      all = feed(me, %{activity_types: [:create]})
+      assert in?(all, my_post, me)
+      assert in?(all, their_post, me)
+
+      local = feed(me, %{activity_types: [:create], exclude_creators: :local})
+      refute in?(local, my_post, me)
+      refute in?(local, their_post, me)
+
+      remote = feed(me, %{activity_types: [:create], exclude_creators: :remote})
+      assert in?(remote, my_post, me)
+      assert in?(remote, their_post, me)
+    end
+
+    test ":any drops everything that has a creator, and the string form works", %{
+      me: me,
+      my_post: my_post,
+      their_post: their_post
+    } do
+      any = feed(me, %{activity_types: [:create], exclude_creators: :any})
+      refute in?(any, my_post, me)
+      refute in?(any, their_post, me)
+
+      as_string = feed(me, %{activity_types: [:create], exclude_creators: "local"})
+      refute in?(as_string, my_post, me)
+    end
+
+    test "a list mixes origins and creator ids, each one excluding", %{
+      me: me,
+      my_post: my_post,
+      their_post: their_post
+    } do
+      # `:remote` drops nothing here, so only the id does
+      mixed = feed(me, %{activity_types: [:create], exclude_creators: [:remote, id(me)]})
+      refute in?(mixed, my_post, me)
+      assert in?(mixed, their_post, me)
+
+      # `:local` drops both, whatever the id
+      both = feed(me, %{activity_types: [:create], exclude_creators: [:local, id(me)]})
+      refute in?(both, my_post, me)
+      refute in?(both, their_post, me)
+    end
+  end
+
   # activity on that person's posts (a boost of one) may show there too, which is fine: what it leaves out is their replies, and anything about someone else's posts
   test "\"User posts\" shows that person's posts, not their replies", %{
     me: me,
