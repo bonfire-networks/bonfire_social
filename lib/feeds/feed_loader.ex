@@ -1893,6 +1893,8 @@ defmodule Bonfire.Social.FeedLoader do
   defp apply_registered_filter_modules(query, filter, opts) do
     Bonfire.Common.FeedFilterModule.modules()
     |> Enum.reject(&(&1 in [Activities, Objects]))
+    # a disabled module (eg. its tables are missing, or an admin turned it off) leaves the query as it is
+    |> Enum.filter(&Bonfire.Common.Extend.module_enabled?(&1, opts))
     |> Enum.reduce(query, fn module, query -> module.maybe_filter(query, filter, opts) end)
   end
 

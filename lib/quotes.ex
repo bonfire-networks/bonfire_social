@@ -124,6 +124,11 @@ defmodule Bonfire.Social.Quotes do
         info(user_id, "User is quoting their own post")
         {:auto_approve, quoted_object}
 
+      # nobody answers for the instance's service actor, so it approves every request at once, whoever asks
+      made_by_service_actor?(quoted_object) ->
+        info(user_id, "Quoting an object made by the service actor")
+        {:auto_approve, quoted_object}
+
       # quoting shows the post, so both branches need `:read` too: `cannot_read` keeps the `:request` floor (to ask to follow or join), which must not let an excluded person ask to quote what they can't read
       Bonfire.Boundaries.can?(user, [:read, quote_verb()], quoted_object) ->
         info(user_id, "User has permission to annotate")
@@ -136,6 +141,23 @@ defmodule Bonfire.Social.Quotes do
 
       true ->
         {:not_permitted, quoted_object}
+    end
+  end
+
+  @doc """
+  Whether the (loaded) `quoted_object` was created by the instance's service actor, which approves every quote request to what it made (eg. an event made from a link to a web page, which has no person to ask).
+
+  Limitation: reads `created` as loaded (`check_quote_permission/3` loads it), and is false when the service actor module isn't there.
+  """
+  def made_by_service_actor?(quoted_object) do
+    with creator_id when is_binary(creator_id) <- e(quoted_object, :created, :creator_id, nil),
+         service_id when is_binary(service_id) <-
+           maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :service_character_id, [],
+             fallback_return: nil
+           ) do
+      creator_id == service_id
+    else
+      _ -> false
     end
   end
 
