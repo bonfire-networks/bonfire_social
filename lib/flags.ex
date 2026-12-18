@@ -899,9 +899,10 @@ defmodule Bonfire.Social.Flags do
   defp flagged_pointer_ids(flagged) do
     ap_id = ActivityPub.Object.get_ap_id(flagged)
 
+    # an object of ours is found by its AP row (it has no `Peered` row), a remote one whose AP row was pruned through its `Peered` URI
     case maybe_apply(
            Bonfire.Federate.ActivityPub.AdapterUtils,
-           :pointer_id_from_ap_object,
+           :get_pointer_id_by_ap_id,
            [ap_id],
            fallback_return: nil
          ) do

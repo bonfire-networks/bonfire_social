@@ -713,14 +713,20 @@ defmodule Bonfire.Social.Requests do
     )
   end
 
-  # publish a quote request
+  # publish a quote request, and nothing for a join request, which a group hosted elsewhere is told of by the join itself
   def ap_publish_activity(
         subject,
         verb,
-        %{edge: %{table_id: _}} = request
+        %{edge: %{table_id: table_id}} = request
       ) do
-    # TODO: better way to know what's a quote request vs other kinds
-    Bonfire.Social.Quotes.ap_publish_activity(subject, verb, request)
+    cond do
+      table_id == Bonfire.Boundaries.Verbs.get_id!(:join) ->
+        {:ignore, "A join request is federated as a Join, not as a request"}
+
+      true ->
+        # TODO: better way to know what's a quote request vs other kinds
+        Bonfire.Social.Quotes.ap_publish_activity(subject, verb, request)
+    end
   end
 
   def ap_publish_activity(_, _verb, request) do

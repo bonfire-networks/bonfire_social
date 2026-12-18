@@ -422,7 +422,10 @@ defmodule Bonfire.Social.FeedFilters do
   """
   def known_time_zone(time_zone) when is_binary(time_zone) do
     if Code.ensure_loaded?(Tzdata.TimeZoneDatabase) and
-         match?({:ok, _}, DateTime.shift_zone(DateTime.utc_now(), time_zone, Tzdata.TimeZoneDatabase)),
+         match?(
+           {:ok, _},
+           DateTime.shift_zone(DateTime.utc_now(), time_zone, Tzdata.TimeZoneDatabase)
+         ),
        do: time_zone,
        else: "Etc/UTC"
   end
