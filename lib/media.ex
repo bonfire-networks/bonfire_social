@@ -297,6 +297,7 @@ defmodule Bonfire.Social.Media do
 
   The `limit:` and `offset:` query options replace how many it takes and skip the first ones, to see whether any more come after those one read looks at.
   """
+  # TODO: this query is in the SQL 3 times (the outer query and both arms of `with_media_ids/1`), and for a rare type (eg. audio) each is a pass over the media table filtered by type, so audio takes about 0.9s on a large instance where one pass would take about 0.35s. Computing it once (a materialised CTE) would fix that, but changes how Postgres plans the rest, so the paging tests for few candidates must guard it. Not done: images, videos and trending are quick; do it if rare types get slower than a second
   def candidate_media_ids_query(filters, opts, query_opts \\ []) do
     sort_by = filters[:sort_by] || opts[:sort_by]
 

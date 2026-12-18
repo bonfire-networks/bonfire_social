@@ -635,6 +635,22 @@ defmodule Bonfire.Social.FeedPaginationTest do
     end
   end
 
+  # the feed's rows are one per activity already, so a sort other than by id checks membership of the feed with a semi-join: a `DISTINCT ON (activity.id)` subquery joined in made Postgres build and sort every row of the feed (4M on a large instance, 9.8s) before the page limit applied
+  describe "sorts other than by id check the feed with a semi-join" do
+    test "count sorts have no dedup subquery over the feed, and a semi-join on it" do
+      for sort_by <- [:like_count, :boost_count, :reply_count, :popularity_score] do
+        sql = feed_sql(%{sort_by: sort_by, time_limit: 30}, [])
+
+        refute sql =~ "DISTINCT ON", "#{sort_by}: expected no DISTINCT ON, got: #{sql}"
+        assert sql =~ ~r/ IN \(SELECT /, "#{sort_by}: expected an IN (SELECT …), got: #{sql}"
+      end
+    end
+
+    test "control: the default sort by id keeps its dedup in place" do
+      assert feed_sql(%{time_limit: 30}, []) =~ "DISTINCT ON"
+    end
+  end
+
   describe "count sort indexes" do
     # a count-sorted feed orders by `desc_nulls_last` and keeps only posts with a count, so an index in that same order lets Postgres walk the posts from the most counted and stop at the page limit, with no time window
     for {table, expected} <- [

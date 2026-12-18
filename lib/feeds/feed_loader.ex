@@ -1465,8 +1465,8 @@ defmodule Bonfire.Social.FeedLoader do
       "making a subquery to show distinct activities with field other than :id, sorted by"
     )
 
-    distinct(query, [activity: activity], asc: activity.id)
-    |> make_distinct_by_activity_id_subquery(opts)
+    query
+    |> semi_join_on_feed_activity_ids(opts)
   end
 
   defp make_distinct_by_activity_id(query, other, _desc, opts) do
@@ -1475,10 +1475,26 @@ defmodule Bonfire.Social.FeedLoader do
       "making a subquery to show distinct activities with field other than :id, sorted by"
     )
 
-    distinct(query, [activity: activity], desc: activity.id)
-    |> make_distinct_by_activity_id_subquery(opts)
+    query
+    |> semi_join_on_feed_activity_ids(opts)
   end
 
+  # the pointer query has one row per activity, so the feed is checked with a semi-join on its activity ids: no `DISTINCT ON`, which made Postgres build and sort every row of the feed before the page limit applied. A pointer probes the feed by activity id, and the order's index can drive the page
+  defp semi_join_on_feed_activity_ids(query, opts) do
+    # FIXME: if `query` already has some preloads those should be applied at the top level
+    feed_activity_ids =
+      query
+      |> Ecto.Query.exclude(:preload)
+      |> Ecto.Query.exclude(:distinct)
+      |> Ecto.Query.exclude(:select)
+      |> select([fp], fp.id)
+
+    # TODO: why default_query instead of FeedActivities.base_query? what's the difference?
+    default_or_filtered_query(default_query(opts), opts)
+    |> where([fp], fp.id in subquery(feed_activity_ids))
+  end
+
+  # for a query whose `distinct` picks the row to keep (thread dedup: one row per thread, `Threads.distinct_by_thread/1`), so the subquery is joined with it intact
   defp make_distinct_by_activity_id_subquery(query, opts) do
     # FIXME: if `query` already has some preloads those should be applied at the top level
     subquery = repo().make_subquery(query)
