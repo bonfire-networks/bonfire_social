@@ -649,6 +649,20 @@ defmodule Bonfire.Social.FeedPaginationTest do
     test "control: the default sort by id keeps its dedup in place" do
       assert feed_sql(%{time_limit: 30}, []) =~ "DISTINCT ON"
     end
+
+    # the deferred join already picked one row per activity in its candidate subquery, so the outer query joins it directly. Wrapping the outer query in a semi-join that repeats the subquery made Postgres join every activity with its preloads first (7M rows, minutes on a large instance) and only then filter to the 31 candidates
+    test "count sorts with a deferred join don't repeat the candidate subquery inside a semi-join" do
+      for sort_by <- [:like_count, :boost_count, :reply_count, :popularity_score] do
+        sql =
+          feed_sql(%{sort_by: sort_by, time_limit: 30}, query_with_deferred_join: true)
+
+        assert sql =~ ~r/ INNER JOIN \(SELECT /,
+               "#{sort_by}: expected the candidate subquery to be joined, got: #{sql}"
+
+        refute sql =~ ~r/ IN \(SELECT [^;]*INNER JOIN \(SELECT /s,
+               "#{sort_by}: expected no semi-join around the candidate subquery, got: #{sql}"
+      end
+    end
   end
 
   describe "count sort indexes" do

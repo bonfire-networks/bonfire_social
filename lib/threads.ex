@@ -2442,6 +2442,10 @@ defmodule Bonfire.Social.Threads do
       opts
       |> Keyword.put(:cache_key, trending_circle_key(circle, limit))
       |> Keyword.put_new(:expire, :timer.minutes(60))
+      # the widget renders inside the page's process: a load that raises (eg. a query timeout) gives no discussions for a few minutes, instead of taking the page down
+      # TODO: once widgets can load async, make this a widget option (with `async:`) rather than set here
+      |> Keyword.put(:guard, true)
+      |> Keyword.put(:fallback, [])
     )
   end
 

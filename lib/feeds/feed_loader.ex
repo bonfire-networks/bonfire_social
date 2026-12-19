@@ -1062,7 +1062,8 @@ defmodule Bonfire.Social.FeedLoader do
       # |> debug("deferred subquery")
 
       # thread dedup roots the outer query on Pointer, like `make_distinct_by_activity_id_subquery`: a FeedPublish root returns one row per feed the entry was published to, and its outer query only orders, so nothing would collapse them
-      if(e(filters, :dedup_by_thread, nil),
+      # a sort other than by id is rooted on the pointer too: one row per activity, and the inner query already picked them, so the outer needs no dedup of its own (a semi-join repeating the inner query made Postgres join every activity with its preloads before filtering to the page's candidates)
+      if(e(filters, :dedup_by_thread, nil) || !activity_id_sort?(filters[:sort_by]),
         do: default_query(opts),
         else: FeedActivities.base_query(opts)
       )
@@ -1070,10 +1071,17 @@ defmodule Bonfire.Social.FeedLoader do
       |> join(:inner, [fp], ^initial_query, on: [id: fp.id], as: :deferred_join_subquery)
       # NOTE: deduping needs to come before preloads as it may create a subquery.
       |> then(
-        # For thread dedup the outer query only needs ordering (inner already picked one entry per thread).
-        if e(filters, :dedup_by_thread, nil),
-          do: &maybe_order_threads_by_latest_activity(&1, filters),
-          else: &apply_dedup_strategy(&1, filters, opts)
+        cond do
+          # For thread dedup the outer query only needs ordering (inner already picked one entry per thread).
+          e(filters, :dedup_by_thread, nil) ->
+            &maybe_order_threads_by_latest_activity(&1, filters)
+
+          !activity_id_sort?(filters[:sort_by]) ->
+            & &1
+
+          true ->
+            &apply_dedup_strategy(&1, filters, opts)
+        end
       )
       |> Activities.activity_preloads(
         opts[:preload],
@@ -1453,6 +1461,10 @@ defmodule Bonfire.Social.FeedLoader do
        when is_nil(id) or id == false or id == :id or id == :date_created do
     distinct(query, [activity: activity], asc: activity.id)
   end
+
+  # the sorts that dedup with `DISTINCT ON (activity.id)`
+  defp activity_id_sort?(sort_by),
+    do: is_nil(sort_by) or sort_by == false or sort_by in [:id, :date_created]
 
   defp make_distinct_by_activity_id(query, id, _desc, _opts)
        when is_nil(id) or id == false or id == :id or id == :date_created do
