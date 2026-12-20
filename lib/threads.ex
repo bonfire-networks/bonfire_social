@@ -620,6 +620,19 @@ defmodule Bonfire.Social.Threads do
     |> repo().one()
   end
 
+  @doc "The ids of everything in the thread that a post or message belongs to, itself included. Does not check boundaries, so only use it to narrow down something the user may already access."
+  def ids_in_same_thread(id) when is_binary(id) do
+    thread_id = fetch_thread_id(id) || id
+
+    ids =
+      filter(:in_thread, thread_id, base_query())
+      |> select([replied: replied], replied.id)
+      |> repo().many()
+
+    # the start of a thread may have no `Replied` row
+    Enum.uniq([thread_id | ids])
+  end
+
   def determine_thread_path(comment_id, _opts \\ [])
   def determine_thread_path(%{path: path}, _opts) when is_list(path), do: path
 

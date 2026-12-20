@@ -739,10 +739,13 @@ defmodule Bonfire.Social.FeedActivities do
       FeedPublish
       |> query_filter(filters)
 
-    q
-    |> repo().many()
-    |> hide_activities()
+    publishes = repo().many(q)
+
+    hide_activities(publishes)
     |> debug("pushed deletions to feeds")
+
+    # with a `feed_id` it only leaves that feed
+    if not Keyword.has_key?(List.wrap(filters), :feed_id), do: hide_deleted(publishes)
 
     q
     |> repo().delete_many()
@@ -755,6 +758,12 @@ defmodule Bonfire.Social.FeedActivities do
         feed_id,
         activity
       ])
+    end
+  end
+
+  defp hide_deleted(fp) do
+    for activity_id <- fp |> Enum.map(& &1.id) |> Enum.uniq() do
+      maybe_apply(Bonfire.Social.LivePush, :hide_deleted_live, [activity_id])
     end
   end
 
