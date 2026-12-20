@@ -2032,13 +2032,14 @@ defmodule Bonfire.Social.FeedLoader do
     false
   end
 
+  # a feed without the object is an answer, not a problem (eg. a test checking that a post is not shown), so these log as a notice, not a warning
   def feed_contains?(%{edges: []}, _object, _opts) do
-    warner("empty feed")
+    notice("empty feed")
     false
   end
 
   def feed_contains?([], _object, _opts) do
-    warner("empty list")
+    notice("empty list")
     false
   end
 
@@ -2054,7 +2055,7 @@ defmodule Bonfire.Social.FeedLoader do
     if Keyword.keyword?(objects_or_filters) and is_atom(feed) do
       case feed_contains_many(feed, objects_or_filters, opts) do
         [] ->
-          warner("feed did not contain any matching object")
+          notice("feed did not contain any matching object")
           false
 
         items ->
