@@ -17,7 +17,15 @@ defmodule Bonfire.Social.Feeds.Addressing.Fill do
 
   defp named_feed_id(name), do: Feeds.named_feed_id(name)
 
-  @fetcher "1ACT1V1TYPVBREM0TESFETCHER"
+  # the instance's bots (the current one and earlier ones), whose activities are no local content
+  defp fetcher_ids,
+    do:
+      Bonfire.Common.Utils.maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :service_character_ids,
+        [],
+        fallback_return: ["1ACT1V1TYPVBREM0TESFETCHER"]
+      )
 
   @impl DataMigration
   def config,
@@ -49,7 +57,7 @@ defmodule Bonfire.Social.Feeds.Addressing.Fill do
       left_join: op in assoc(object, :peered),
       as: :object_peered,
       where:
-        a.subject_id != ^@fetcher and
+        a.subject_id not in ^fetcher_ids() and
           (is_nil(sc.id) or is_nil(sp.peer_id)) and
           (is_nil(object.id) or is_nil(op.peer_id)),
       where:

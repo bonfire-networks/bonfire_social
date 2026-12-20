@@ -63,7 +63,13 @@ defmodule Bonfire.Social.Acts.Threaded do
         epic
 
       changeset.action == :insert ->
-        handle_insert(epic, act, on, changeset, current_user)
+        try do
+          handle_insert(epic, act, on, changeset, current_user)
+        rescue
+          # a reply the boundaries refuse (eg. to a post closed to replies) is the Epic's error, which keeps its `Bonfire.Fail` code for a caller asking for the Epic (`return_epic_on_error`), and doesn't crash it in tests
+          refusal in Bonfire.Fail ->
+            Epic.add_error(epic, act, refusal, :error, __STACKTRACE__)
+        end
 
       changeset.action == :delete ->
         # TODO: deletion
