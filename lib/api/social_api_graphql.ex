@@ -1217,13 +1217,20 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
       )
     end
 
-    def get_activity(_parent, %{filter: %{activity_id: id}} = _args, info) do
-      Bonfire.Social.Activities.get(id, GraphQL.current_user(info))
+    # Serves `activity` and `object`: a missing filter, a null id or an id that is not a valid ULID is "not found", not a crash or a query.
+    def get_activity(_parent, %{filter: %{activity_id: id}}, info) do
+      if Bonfire.Common.Types.is_uid?(id),
+        do: Bonfire.Social.Activities.get(id, GraphQL.current_user(info)),
+        else: {:error, :not_found}
     end
 
-    def get_activity(_parent, %{filter: %{object_id: id}} = _args, info) do
-      Bonfire.Social.Activities.read(id, GraphQL.current_user(info))
+    def get_activity(_parent, %{filter: %{object_id: id}}, info) do
+      if Bonfire.Common.Types.is_uid?(id),
+        do: Bonfire.Social.Activities.read(id, GraphQL.current_user(info)),
+        else: {:error, :not_found}
     end
+
+    def get_activity(_parent, _args, _info), do: {:error, :not_found}
 
     # Read the OBJECT's create-activity (subject = author, so liking can't mis-attribute),
     # richly preloaded so the :activity sub-fields resolve synchronously (no Dataloader storm).
