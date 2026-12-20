@@ -58,9 +58,7 @@ defmodule Bonfire.Social.Acts.AntiSpam do
           if spam?(object, attrs, epic.assigns[:options][:context] || epic.assigns[:options]) do
             with {:error, _} <-
                    Bonfire.Social.Flags.flag(
-                     maybe_apply(Bonfire.Me.Users, :get_or_create_automod, [],
-                       fallback_return: nil
-                     ) || current_user,
+                     Bonfire.Social.get_or_create_automod() || current_user,
                      object,
                      skip_federation: true,
                      skip_boundary_check: true

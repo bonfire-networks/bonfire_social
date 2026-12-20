@@ -44,12 +44,13 @@ defmodule Bonfire.Social.ThreadWithoutReplyToTest do
     hidden_thread = publish!(alice, %{}, boundary: "mentions")
     refute Bonfire.Boundaries.can?(Fake.fake_user!(), :reply, hidden_thread)
 
-    # the refusal raises inside the publish epic's linked task, which would take this process down unless trapped
-    Process.flag(:trap_exit, true)
-
-    assert catch_exit(
-             publish!(Fake.fake_user!(), %{thread_id: hidden_thread.id}, boundary: "public")
-           )
+    # the refusal is the publish epic's error, returned with its message
+    assert {:error, "You do not have permission" <> _} =
+             Posts.publish(
+               current_user: Fake.fake_user!(),
+               post_attrs: %{post_content: %{html_body: "a post"}, thread_id: hidden_thread.id},
+               boundary: "public"
+             )
   end
 
   # it's a reply to the thread's opening post, just not marked as one, so its audience follows the same rule as a reply's

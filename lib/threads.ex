@@ -698,14 +698,21 @@ defmodule Bonfire.Social.Threads do
   def query_creator_ids_in_reply_path(post) do
     post_id = uid(post)
 
+    # two branches, each reading `Created` by its primary key: a single `id = post OR id = ANY(path)` can't use the index, so it scanned the whole table
+    ancestors =
+      from(created in Bonfire.Data.Social.Created,
+        join: replied in Replied,
+        on:
+          replied.id == type(^post_id, Needle.ULID) and
+            fragment("? = ANY(?)", created.id, replied.path),
+        select: created.creator_id
+      )
+
     from(created in Bonfire.Data.Social.Created,
-      left_join: replied in Replied,
-      on: replied.id == type(^post_id, Needle.ULID),
-      where:
-        created.id == type(^post_id, Needle.ULID) or
-          fragment("? = ANY(?)", created.id, replied.path),
+      where: created.id == type(^post_id, Needle.ULID),
       select: created.creator_id
     )
+    |> union_all(^ancestors)
   end
 
   def compute_include_path_ids(reply, opts \\ []) do

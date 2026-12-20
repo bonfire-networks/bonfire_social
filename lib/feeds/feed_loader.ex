@@ -285,7 +285,10 @@ defmodule Bonfire.Social.FeedLoader do
         cache_key:
           "feed_preset:#{filters.feed_name}:#{circle}:#{limit}:#{pages}:#{:erlang.phash2(filters)}",
         cache: opts[:cache],
-        expire: Config.get([__MODULE__, :cached_preset_ttl], to_timeout(minute: 15))
+        expire: Config.get([__MODULE__, :cached_preset_ttl], to_timeout(minute: 15)),
+        # the list is loaded inside the page's process (eg. a dashboard widget), so a load that raises (eg. a query that timed out) gives an empty page, and its failure is kept for a few minutes instead of every page load waiting out the same query again
+        guard: true,
+        fallback: []
       )
       # `cache: :reset` only removes the list, and returns that removal's result
       |> then(&if(is_list(&1), do: &1, else: []))
@@ -1116,10 +1119,10 @@ defmodule Bonfire.Social.FeedLoader do
 
       qualifying_activities_query =
         initial_query
-        # a date-sorted page only needs the activities of its newest media, so they are chosen first, before the dedup moves the filters into a subquery
+        # a date-sorted page only needs the activities of its newest media, so they are chosen first
         |> Bonfire.Social.Media.restrict_to_candidate_media(filters, opts)
-        # TODO: needed for per_media?
-        |> apply_dedup_strategy(filters, opts)
+        # no dedup: the media aggregate groups the activities by object (`max`, `count(DISTINCT …)`), so one read twice changes nothing, while the dedup of a popularity sort (a semi-join of every pointer on the feed's activity ids) made the trending links query time out
+        # |> apply_dedup_strategy(filters, opts)
         |> FeedActivities.query_order(subquery_sort_by, sort_order, :id, opts[:with_pins?])
         # |> do_feed_many_paginated(
         #   filters,
@@ -2029,13 +2032,14 @@ defmodule Bonfire.Social.FeedLoader do
     false
   end
 
+  # a feed without the object is an answer, not a problem (eg. a test checking that a post is not shown), so these log as a notice, not a warning
   def feed_contains?(%{edges: []}, _object, _opts) do
-    warner("empty feed")
+    notice("empty feed")
     false
   end
 
   def feed_contains?([], _object, _opts) do
-    warner("empty list")
+    notice("empty list")
     false
   end
 
@@ -2051,7 +2055,7 @@ defmodule Bonfire.Social.FeedLoader do
     if Keyword.keyword?(objects_or_filters) and is_atom(feed) do
       case feed_contains_many(feed, objects_or_filters, opts) do
         [] ->
-          warner("feed did not contain any matching object")
+          notice("feed did not contain any matching object")
           false
 
         items ->

@@ -825,6 +825,9 @@ defmodule Bonfire.Social.Quotes do
       {:error, :network_error} ->
         {:error, "Network error fetching quote authorization"}
 
+      {:error, :forbidden} ->
+        {:error, "The quoted post's instance refused to give us the quote authorization"}
+
       {:error, :not_found} ->
         {:not_authorized, "Quote authorization not found"}
 

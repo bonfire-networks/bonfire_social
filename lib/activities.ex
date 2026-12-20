@@ -4109,7 +4109,11 @@ defmodule Bonfire.Social.Activities do
   end
 
   defp filter_by_origin(query, origin, opts) do
-    fetcher_user_id = "1ACT1V1TYPVBREM0TESFETCHER"
+    # the instance's bots (the current one and earlier ones), whose activities are no local content
+    fetcher_user_ids =
+      maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :service_character_ids, [],
+        fallback_return: ["1ACT1V1TYPVBREM0TESFETCHER"]
+      )
 
     # When addressing is deployed AND backfilled, switch the origin filter from the query-time OR to a pure indexed `fp.feed_id IN [buckets]` probe.
     # TODO: when the query is limited to specific feeds (eg. a group's outbox), use the `peered` checks below instead: no row of those feeds is in a locality bucket, so the probe empties them
@@ -4173,7 +4177,7 @@ defmodule Bonfire.Social.Activities do
                 object: object,
                 object_peered: object_peered
               ],
-              activity.subject_id != ^fetcher_user_id and
+              activity.subject_id not in ^fetcher_user_ids and
                 (fp.feed_id == ^local_feed_id or
                    ((is_nil(subject_character.id) or is_nil(subject_peered.peer_id)) and
                       (is_nil(object.id) or is_nil(object_peered.peer_id))))
@@ -4182,7 +4186,7 @@ defmodule Bonfire.Social.Activities do
             query
             |> where(
               [fp, activity: activity],
-              activity.subject_id != ^fetcher_user_id and fp.feed_id == ^local_feed_id
+              activity.subject_id not in ^fetcher_user_ids and fp.feed_id == ^local_feed_id
             )
           end
         end
@@ -4216,7 +4220,7 @@ defmodule Bonfire.Social.Activities do
               subject_peered: subject_peered,
               object_peered: object_peered
             ],
-            fp.feed_id == ^federated_feed_id or activity.subject_id == ^fetcher_user_id or
+            fp.feed_id == ^federated_feed_id or activity.subject_id in ^fetcher_user_ids or
               not is_nil(subject_peered.peer_id) or not is_nil(object_peered.peer_id)
           )
         end
