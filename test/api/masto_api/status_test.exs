@@ -991,6 +991,30 @@ defmodule Bonfire.Social.MastoApi.StatusTest do
 
       assert response["error"] == "You need to login first."
     end
+
+    test "answers a 4xx with a readable error when the boundaries don't let them", %{conn: conn} do
+      account = Fake.fake_account!()
+      user = Fake.fake_user!(account)
+      author = Fake.fake_user!()
+
+      {:ok, post} =
+        Posts.publish(
+          current_user: author,
+          post_attrs: %{post_content: %{html_body: "No likes"}},
+          boundary: "public",
+          to_circles: %{user.id => "cannot_react_or_more"}
+        )
+
+      response =
+        conn
+        |> masto_api_conn(user: user, account: account)
+        |> post("/api/v1/statuses/#{post.id}/favourite")
+        |> json_response(404)
+
+      assert is_binary(response["error"])
+      refute response["error"] =~ "Bonfire.Fail"
+      refute Likes.liked?(user, post)
+    end
   end
 
   describe "POST /api/v1/statuses/:id/unfavourite" do
@@ -1045,6 +1069,30 @@ defmodule Bonfire.Social.MastoApi.StatusTest do
   end
 
   describe "POST /api/v1/statuses/:id/reblog" do
+    test "answers a 4xx with a readable error when the boundaries don't let them", %{conn: conn} do
+      account = Fake.fake_account!()
+      user = Fake.fake_user!(account)
+      author = Fake.fake_user!()
+
+      {:ok, post} =
+        Posts.publish(
+          current_user: author,
+          post_attrs: %{post_content: %{html_body: "No boosts"}},
+          boundary: "public",
+          to_circles: %{user.id => "cannot_share_or_more"}
+        )
+
+      response =
+        conn
+        |> masto_api_conn(user: user, account: account)
+        |> post("/api/v1/statuses/#{post.id}/reblog")
+        |> json_response(404)
+
+      assert is_binary(response["error"])
+      refute response["error"] =~ "Bonfire.Fail"
+      refute Boosts.boosted?(user, post)
+    end
+
     test "reblogs a status", %{conn: conn} do
       account = Fake.fake_account!()
       user = Fake.fake_user!(account)
@@ -1535,6 +1583,47 @@ defmodule Bonfire.Social.MastoApi.StatusTest do
 
       masto_api_conn(conn, user: user, account: account)
       |> post("/api/v1/statuses/01JABCDEF0000000000000000Z/unpin")
+      |> json_response(404)
+    end
+  end
+
+  describe "a status id that is not an id" do
+    # the paths a crawler or a broken client asks for: the id never reaches a query
+    # a guest may read only the status and its context: the other paths need a user, who is asked to sign in first
+    for suffix <- ["", "/context"] do
+      test "answers 404 to GET /api/v1/statuses/:id#{suffix}, as a guest", %{conn: conn} do
+        response =
+          conn
+          |> masto_api_conn([])
+          |> get("/api/v1/statuses/not-an-id#{unquote(suffix)}")
+          |> json_response(404)
+
+        assert response["error"]
+      end
+    end
+
+    for suffix <- ["", "/context", "/source", "/favourited_by", "/reblogged_by"] do
+      test "answers 404 to GET /api/v1/statuses/:id#{suffix}, signed in", %{conn: conn} do
+        account = Fake.fake_account!()
+        user = Fake.fake_user!(account)
+
+        response =
+          conn
+          |> masto_api_conn(user: user, account: account)
+          |> get("/api/v1/statuses/not-an-id#{unquote(suffix)}")
+          |> json_response(404)
+
+        assert response["error"]
+      end
+    end
+
+    test "answers 404 to an interaction on it", %{conn: conn} do
+      account = Fake.fake_account!()
+      user = Fake.fake_user!(account)
+
+      conn
+      |> masto_api_conn(user: user, account: account)
+      |> post("/api/v1/statuses/not-an-id/favourite")
       |> json_response(404)
     end
   end

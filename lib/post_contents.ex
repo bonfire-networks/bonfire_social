@@ -586,7 +586,7 @@ defmodule Bonfire.Social.PostContents do
     end
   end
 
-  def get_versions(post_content, opts) do
+  def get_versions(post_content, opts) when is_map(post_content) do
     if versioning_enabled?(opts) do
       PaperTrail.get_versions(post_content)
       |> repo().maybe_preload(user: [:profile, :character])
@@ -617,6 +617,8 @@ defmodule Bonfire.Social.PostContents do
       []
     end
   end
+
+  def get_versions(_not_a_post_content, _opts), do: []
 
   def get_versions_diffed(post_content, opts) do
     for %{} = version <- get_versions(post_content, opts) do

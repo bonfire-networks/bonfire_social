@@ -637,11 +637,13 @@ defmodule Bonfire.Social.Threads do
   def determine_thread_path(%{path: path}, _opts) when is_list(path), do: path
 
   def determine_thread_path(comment_id, _opts) when is_binary(comment_id) do
-    base_query()
-    |> query_filter(id: comment_id)
-    |> select([c], c.path)
-    # |> debug("fetching_thread_path")
-    |> repo().one()
+    if Types.is_uid?(comment_id) do
+      base_query()
+      |> query_filter(id: comment_id)
+      |> select([c], c.path)
+      # |> debug("fetching_thread_path")
+      |> repo().one()
+    end
 
     # |> debug()
   end

@@ -166,7 +166,8 @@ defmodule Bonfire.Social.Likes do
     if Bonfire.Boundaries.can?(liker, :like, object) do
       do_like(liker, object, opts)
     else
-      error(l("Sorry, you cannot react to this"))
+      # a `Bonfire.Fail` rather than a string, so federation can tell a refusal that a retry won't change (it cancels the job) from an error
+      {:error, Bonfire.Fail.fail(:not_permitted, l("to react to this"))}
     end
   end
 
@@ -183,8 +184,9 @@ defmodule Bonfire.Social.Likes do
       # debug(liked)
       do_like(liker, object, opts)
     else
+      # the load can't say a missing object from one the boundaries hide (both are `:not_found`), and either way the liker can't react to it
       _ ->
-        error(l("Sorry, you cannot react to this"))
+        {:error, Bonfire.Fail.fail(:not_permitted, l("to react to this"))}
     end
   end
 

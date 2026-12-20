@@ -1570,17 +1570,10 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
 
       if group do
         # Include child topics' feeds for parity with the web group page.
-        subcategories =
-          maybe_apply(Bonfire.Classify.Categories, :list_tree, [
-            [:default, parent_category: group_id, tree_max_depth: 1, preload: :character],
-            [current_user: current_user]
-          ])
-          |> e(:edges, [])
-
         feed_ids =
-          maybe_apply(Bonfire.Classify.Categories, :group_feed_ids, [
+          maybe_apply(Bonfire.Classify.Categories, :group_feed_ids_with_subtopics, [
             group,
-            subcategories
+            [current_user: current_user]
           ]) || [group_id]
 
         feed(:activities, feed_ids, args, info)

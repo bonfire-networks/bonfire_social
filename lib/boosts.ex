@@ -122,7 +122,8 @@ defmodule Bonfire.Social.Boosts do
     if Bonfire.Boundaries.can?(booster, :boost, object) do
       maybe_boost(booster, object, opts)
     else
-      error(l("Sorry, you cannot boost this"))
+      # a `Bonfire.Fail` rather than a string, so federation can tell a refusal that a retry won't change (it cancels the job) from an error
+      {:error, Bonfire.Fail.fail(:not_permitted, l("to boost this"))}
     end
   end
 
@@ -139,8 +140,9 @@ defmodule Bonfire.Social.Boosts do
       # debug(liked)
       maybe_boost(booster, object, opts)
     else
+      # the load can't say a missing object from one the boundaries hide (both are `:not_found`), and either way the booster can't boost it
       _ ->
-        error(l("Sorry, you cannot boost this"))
+        {:error, Bonfire.Fail.fail(:not_permitted, l("to boost this"))}
     end
   end
 

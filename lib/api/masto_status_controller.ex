@@ -6,6 +6,21 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
 
     alias Bonfire.Social.API.GraphQLMasto.Adapter
 
+    plug :require_uid_id
+
+    # a status id that is not an id (a crawler or a broken client) is a not found at once, before any query or boundary check. Cost: one string check
+    defp require_uid_id(%{params: %{"id" => id}} = conn, _opts) do
+      if Bonfire.Common.Types.is_uid?(id) do
+        conn
+      else
+        {:error, :not_found}
+        |> Bonfire.API.GraphQL.RestAdapter.error_fn(conn)
+        |> Plug.Conn.halt()
+      end
+    end
+
+    defp require_uid_id(conn, _opts), do: conn
+
     # token scopes are enforced by `Bonfire.API.GraphQL.Plugs.RequireMastoScope` in the router pipelines
 
     def show(conn, %{"id" => id}), do: Adapter.show_status(%{"id" => id}, conn)

@@ -297,6 +297,47 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
       assert get_in(result, [:data, "like"]) == nil
     end
 
+    # a public post that the author took one role away from for the viewer: they still see it, but the role refuses the reaction
+    defp publish_post_refusing!(author, viewer, role) do
+      assert {:ok, post} =
+               Bonfire.Posts.publish(
+                 post_attrs: %{post_content: %{html_body: "<p>refused</p>"}},
+                 current_user: author,
+                 boundary: "public",
+                 to_circles: %{viewer.id => role}
+               )
+
+      post
+    end
+
+    for {name, mutation, role, field} <- [
+          {"like", :like, "cannot_react_or_more", "like"},
+          {"boost", :boost, "cannot_share_or_more", "boost"},
+          {"pin", :pin, "cannot_share_or_more", "pin"}
+        ] do
+      test "#{name} of a post the boundaries don't let the viewer #{name} says so in words", %{
+        author: author,
+        viewer: viewer
+      } do
+        post = publish_post_refusing!(author, viewer, unquote(role))
+
+        {:ok, result} =
+          Absinthe.run(mutation_doc(unquote(mutation)), Schema,
+            variables: %{"id" => post.id},
+            context: Schema.context(%{current_user: viewer})
+          )
+
+        assert [%{message: message} | _] = result[:errors]
+        assert message =~ "permission"
+        refute message =~ "Bonfire.Fail"
+        assert get_in(result, [:data, unquote(field)]) == nil
+      end
+    end
+
+    defp mutation_doc(:like), do: @like
+    defp mutation_doc(:boost), do: @boost
+    defp mutation_doc(:pin), do: @pin
+
     defp publish_post!(user, body) do
       assert {:ok, post} =
                Bonfire.Posts.publish(

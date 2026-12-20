@@ -865,6 +865,41 @@ defmodule Bonfire.Social.FeedLoader do
 
     opts = Keyword.merge(opts, order_opts)
 
+    opts
+    |> put_paginate_order_opts(order_opts, override_callers?)
+    |> check_cursors()
+  end
+
+  # A cursor that can't be decoded, or that was made for other fields than the feed pages by (eg. a crawler making one up or reusing one from another feed), is refused here as a bad request, before any query is built, so it costs no feed query. Not dropped for the first page: a crawler would get a whole feed for its made-up cursor.
+  defp check_cursors(opts) do
+    check_cursors(opts, opts[:cursor_fields])
+
+    case opts[:paginate] do
+      paginate when is_list(paginate) ->
+        check_cursors(paginate, paginate[:cursor_fields] || opts[:cursor_fields])
+
+      %{} = paginate ->
+        paginate
+        |> Map.to_list()
+        |> check_cursors(paginate[:cursor_fields] || opts[:cursor_fields])
+
+      _ ->
+        nil
+    end
+
+    opts
+  end
+
+  defp check_cursors(opts, cursor_fields) do
+    for key <- [:after, :before],
+        cursor = Keyword.get(opts, key),
+        not Paginator.Config.cursor_matches_fields?(cursor, cursor_fields) do
+      debug(cursor, "Refusing a pagination cursor that does not match the feed's cursor fields")
+      raise Bonfire.Fail, :bad_request
+    end
+  end
+
+  defp put_paginate_order_opts(opts, order_opts, override_callers?) do
     case opts[:paginate] do
       paginate when is_list(paginate) ->
         Keyword.put(

@@ -322,14 +322,14 @@ defmodule Bonfire.Social.Pins do
       pin(instance_scope(), object, nil, opts ++ [skip_boundary_check: true, to_feeds: []])
       |> forget_spotlight()
     else
-      error(l("Sorry, you cannot pin to the instance"))
+      refused(l("to pin to the instance"))
     end
   end
 
   def pin(pinner, %{} = object, scope, opts) do
     if may_pin_object?(pinner, object, opts),
       do: pin_into(pinner, object, scope, opts),
-      else: error(l("Sorry, you cannot pin this"))
+      else: refused(l("to pin this"))
   end
 
   def pin(pinner, object, scope, opts) when is_binary(object) do
@@ -346,9 +346,12 @@ defmodule Bonfire.Social.Pins do
          true <- may_pin_object?(pinner, object, opts) do
       do_pin_into(pinner, object, scope, opts)
     else
-      _ -> error(l("Sorry, you cannot pin this"))
+      _ -> refused(l("to pin this"))
     end
   end
+
+  # a `Bonfire.Fail` rather than a string, so federation can tell a refusal that a retry won't change (it cancels the job) from an error
+  defp refused(what), do: {:error, Bonfire.Fail.fail(:not_permitted, what)}
 
   defp may_pin_object?(pinner, object, opts),
     do:
@@ -360,7 +363,7 @@ defmodule Bonfire.Social.Pins do
 
     if may_pin_in?(pinner, scope, opts),
       do: do_pin_into(pinner, object, scope, opts),
-      else: error(l("Sorry, you cannot pin this"))
+      else: refused(l("to pin this"))
   end
 
   defp do_pin_into(pinner, object, scope, opts) do
@@ -460,14 +463,14 @@ defmodule Bonfire.Social.Pins do
       unpin(instance_scope(), object, nil)
       |> forget_spotlight()
     else
-      error(l("Sorry, you cannot pin to the instance"))
+      refused(l("to pin to the instance"))
     end
   end
 
   def unpin(subject, %{} = pinned, scope) do
     if may_pin_in?(subject, scope),
       do: do_unpin(subject, pinned, scope || subject),
-      else: error(l("Sorry, you cannot unpin this"))
+      else: refused(l("to unpin this"))
   end
 
   def unpin(subject, pinned, scope) when is_binary(pinned) do
@@ -955,14 +958,10 @@ defmodule Bonfire.Social.Pins do
                  fallback_return: false
                ) == true,
              do: {:ok, group},
-             else:
-               error(
-                 :not_permitted,
-                 "refusing a featured change from someone who is neither the group nor one of its moderators"
-               )
+             else: refused(l("to change this group's featured posts, as only its moderators may"))
 
         true ->
-          error(:not_permitted, "refusing a change to someone else's featured collection")
+          refused(l("to pin into someone else's featured posts"))
       end
     else
       _ -> error(:not_found, "no known owner for the featured collection")

@@ -174,6 +174,52 @@ defmodule Bonfire.Social.Feeds do
     {:error, :not_found}
   end
 
+  @doc """
+  `:ok` unless the preset is about one character (it takes `by:`, eg. `user_activities`) and `opts[:subject_user]` is nil, then `{:error, :not_found}`. Use it before loading such a feed for a URL whose character is missing or resolved to none, as `FeedLoader` raises without one. Costs no query.
+
+  Limits: it checks only that a character was given, not that the viewer may see it (`FeedLoader` does that with the feed's boundaries).
+  """
+  def require_subject(preset, opts) do
+    if by_parameterized?(preset) and is_nil(opts[:subject_user]) do
+      {:error, :not_found}
+    else
+      :ok
+    end
+  end
+
+  @doc """
+  Scopes a preset that does not take `by:` (eg. `recent_discussions`) to the feeds `opts[:subject_user]`'s own page shows: for a group, its outbox and its subtopics' (`Bonfire.Classify.Categories.group_feed_ids_with_subtopics/2`, one extra query), else the character's outbox, put in `opts[:feed_ids]`. Without it such a preset ignores the character and serves the whole instance.
+
+  Returns `opts` unchanged when there is no character, or when the preset takes `by:` (it scopes itself). Limits: only a group's subtopics are added, not other related feeds; a character with no outbox gets no `:feed_ids`, so its feed is not scoped. For a group feed the GraphQL API calls `group_feed_ids_with_subtopics/2` directly.
+  """
+  def scope_to_subject_feeds(preset, opts) do
+    character = opts[:subject_user]
+
+    cond do
+      is_nil(character) or by_parameterized?(preset) ->
+        opts
+
+      Types.object_type(character, only_schemas: true) == Bonfire.Classify.Category ->
+        feed_ids =
+          maybe_apply(Bonfire.Classify.Categories, :group_feed_ids_with_subtopics, [
+            character,
+            [current_user: opts[:current_user]]
+          ])
+
+        Enums.maybe_put(opts, :feed_ids, feed_ids)
+
+      true ->
+        Enums.maybe_put(opts, :feed_ids, e(character, :character, :outbox_id, nil))
+    end
+  end
+
+  defp by_parameterized?(preset) do
+    (preset[:parameterized] || %{})
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.member?(:by)
+  end
+
   # A saved feed's `filters.feed_name` names the feed it was saved from (its base), and the saved filters merge over the base's. Built-in presets are not resolved, as some name another feed in their filters (eg. `my_requests`). A name that is no preset leaves the saved filters as they are
   defp with_base_filters(%{built_in: true} = preset, _name, _opts), do: {:ok, preset}
 
