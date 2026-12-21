@@ -880,7 +880,8 @@ defmodule Bonfire.Social.FeedLoader do
         _ -> []
       end
 
-    cursor_fields_sets = Enum.uniq([paginate[:cursor_fields] || opts[:cursor_fields], opts[:cursor_fields]])
+    cursor_fields_sets =
+      Enum.uniq([paginate[:cursor_fields] || opts[:cursor_fields], opts[:cursor_fields]])
 
     check_cursors(opts, cursor_fields_sets)
     check_cursors(paginate, cursor_fields_sets)
@@ -889,12 +890,7 @@ defmodule Bonfire.Social.FeedLoader do
   end
 
   defp check_cursors(opts, cursor_fields_sets) do
-    for key <- [:after, :before],
-        cursor = Keyword.get(opts, key),
-        not Enum.any?(cursor_fields_sets, &Paginator.Config.cursor_matches_fields?(cursor, &1)) do
-      debug(cursor, "Refusing a pagination cursor that does not match the feed's cursor fields")
-      raise Bonfire.Fail, :bad_request
-    end
+    Bonfire.Common.Repo.refuse_bad_cursors(opts, cursor_fields_sets)
   end
 
   defp put_paginate_order_opts(opts, order_opts, override_callers?) do

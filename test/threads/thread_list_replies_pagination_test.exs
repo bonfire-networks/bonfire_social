@@ -65,6 +65,50 @@ defmodule Bonfire.Social.Threads.ListRepliesPaginationTest do
     end
   end
 
+  describe "list_replies/2 - pagination cursors" do
+    setup %{alice: alice, op: op} do
+      Process.put([:bonfire, :default_pagination_limit], 2)
+      Process.put([:bonfire, :pagination_hard_max_limit], 2)
+      for n <- 1..4, do: publish_reply(alice, op.id, n)
+      :ok
+    end
+
+    for {label, bad} <- [not_a_cursor: "not-a-cursor!", bad_padding: :bad_padding] do
+      test "a cursor that is #{label} is a bad request", %{alice: alice, op: op} do
+        cursor =
+          case unquote(bad) do
+            :bad_padding ->
+              first = Threads.list_replies(op.id, thread_mode: :flat, current_user: alice)
+              String.slice(first.page_info.end_cursor, 0..-3//1)
+
+            other ->
+              other
+          end
+
+        error =
+          assert_raise Bonfire.Fail, fn ->
+            Threads.list_replies(op.id, thread_mode: :flat, current_user: alice, after: cursor)
+          end
+
+        assert Plug.Exception.status(error) == 400
+      end
+    end
+
+    test "a real cursor from the first page returns the second page", %{alice: alice, op: op} do
+      first = Threads.list_replies(op.id, thread_mode: :flat, current_user: alice)
+
+      second =
+        Threads.list_replies(op.id,
+          thread_mode: :flat,
+          current_user: alice,
+          after: first.page_info.end_cursor
+        )
+
+      assert [_ | _] = second.edges
+      assert Enum.all?(second.edges, fn e -> e.id not in Enum.map(first.edges, & &1.id) end)
+    end
+  end
+
   describe "list_replies/2 — nested two-step path" do
     test "a deep permalink loads all readable ancestors outside the root page", %{
       alice: alice,
