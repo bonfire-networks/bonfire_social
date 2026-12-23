@@ -837,6 +837,26 @@ defmodule Bonfire.Social.MastoApi.TimelineTest do
       end
     end
 
+    test "paging account statuses or notifications with a numeric ID answers a JSON 400", %{
+      conn: conn
+    } do
+      account = Fake.fake_account!()
+      user = Fake.fake_user!(account)
+      api_conn = masto_api_conn(conn, user: user, account: account)
+
+      for path <- ["/api/v1/accounts/#{user.id}/statuses", "/api/v1/notifications"],
+          param <- ["max_id", "min_id", "since_id"] do
+        {status, _headers, body} =
+          assert_error_sent 400, fn ->
+            get(api_conn, path, %{param => "117809350481215488"})
+          end
+
+        assert status == 400
+        assert %{"error" => _, "error_description" => description} = Jason.decode!(body)
+        assert description =~ param, "#{path}: the error names #{param}"
+      end
+    end
+
     test "paging the public timeline with a UID that is not in it answers a page", %{conn: conn} do
       response =
         conn

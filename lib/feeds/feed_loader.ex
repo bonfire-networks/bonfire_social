@@ -922,6 +922,22 @@ defmodule Bonfire.Social.FeedLoader do
     end
   end
 
+  # Runs a feed's page query as an unnamed statement, so Postgres parses and plans it for its values on every run (the cost: a few ms of planning each time). As a named statement it can switch to a generic plan, which can't see the `feed_id = ANY($n)` list or the LIMIT, so it reads and sorts every publish of every listed feed, and times out. The option also reaches the preload queries Ecto runs for that page. Limit: feed-shaped queries run outside `paginate_and_boundarise_feed/3` still use named statements.
+  # Takes the same pagination opts as `repo().many_maybe_paginated(query, opts[:paginate] || opts, opts)`, which has no way to pass options on to `Repo.all`.
+  defp paginate_page_query(query, opts) do
+    pagination_opts =
+      case opts[:paginate] do
+        paginate when is_list(paginate) or is_map(paginate) -> paginate
+        _ -> opts
+      end
+
+    repo().many_paginated(
+      query,
+      pagination_opts,
+      Keyword.put(repo().default_repo_opts(), :prepare, :unnamed)
+    )
+  end
+
   @decorate time()
   defp paginate_and_boundarise_feed(query, filters, opts) do
     # query = maybe_query_newer_than(query, filters, opts) # no longer needed, see below
@@ -998,7 +1014,7 @@ defmodule Bonfire.Social.FeedLoader do
                maybe_prepare_per_media_query(query, filters, opts) ||
                  maybe_prepare_and_boundarise_feed_deferred_query(query, filters, opts),
              %{edges: []} when per_media? != true <-
-               deferred_query |> repo().many_maybe_paginated(opts[:paginate] || opts, opts) do
+               paginate_page_query(deferred_query, opts) do
           debug("empty results in deferred join, trying pagination to next window")
           # WIP: Try paginating to the next window of results if the initial one is empty
           paginate_and_boundarise_feed_deferred_fallback(query, filters, opts)
@@ -1007,7 +1023,7 @@ defmodule Bonfire.Social.FeedLoader do
             debug("deferred join is not enabled")
 
             paginate_and_boundarise_feed_non_deferred_query(query, filters, opts)
-            |> repo().many_maybe_paginated(opts[:paginate] || opts, opts)
+            |> paginate_page_query(opts)
 
           %Ecto.Query{} = query ->
             query
@@ -1023,7 +1039,7 @@ defmodule Bonfire.Social.FeedLoader do
   # A date-sorted media page reads the activities of its newest candidate media only (see `Bonfire.Social.Media.candidate_media_ids_query/3`), and some of those may have none to show (out of the time window, not visible, not in the feed). A page that comes up short (Paginator gives no `end_cursor` for it, so the feed would end) is read again from the same cursor with twice as many candidates, until the page fills or no media remain beyond them.
   defp paginate_per_media_feed(query, filters, opts) do
     with %Ecto.Query{} = media_query <- maybe_prepare_per_media_query(query, filters, opts) do
-      case repo().many_maybe_paginated(media_query, opts[:paginate] || opts, opts) do
+      case paginate_page_query(media_query, opts) do
         %{page_info: page_info} = page ->
           if is_nil(e(page_info, :end_cursor, nil)) and
                Bonfire.Social.Media.more_candidate_media?(filters, opts) do
@@ -1251,16 +1267,11 @@ defmodule Bonfire.Social.FeedLoader do
     with %Ecto.Query{} = deferred_query <-
            maybe_prepare_per_media_query(query, filters, next_page_opts) ||
              maybe_prepare_and_boundarise_feed_deferred_query(query, filters, next_page_opts),
-         %{edges: []} <-
-           deferred_query
-           |> repo().many_maybe_paginated(
-             next_page_opts[:paginate] || next_page_opts,
-             next_page_opts
-           ) do
+         %{edges: []} <- paginate_page_query(deferred_query, next_page_opts) do
       debug("No results in next window either, falling back to non-deferred query")
 
       paginate_and_boundarise_feed_non_deferred_query(query, filters, opts)
-      |> repo().many_maybe_paginated(opts[:paginate] || opts, opts)
+      |> paginate_page_query(opts)
     end
   end
 
