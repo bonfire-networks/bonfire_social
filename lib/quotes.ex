@@ -15,6 +15,10 @@ defmodule Bonfire.Social.Quotes do
   use Bonfire.Common.Repo
   import Bonfire.Boundaries.Queries
 
+  # what `ActivityPub.Federator.Transformer.fix_quote/2` marks a quote with: the first when it came as FEP-044f's `quote`, the second for all the older conventions
+  @fep_044f_quote_rel "https://w3id.org/fep/044f#quote"
+  @misskey_quote_rel "https://misskey-hub.net/ns#_misskey_quote"
+
   @doc "Counts visible quote posts linking to a thread, excluding pending requests."
   def count([in_thread: thread_id], opts) do
     query_thread_quotes(thread_id, opts)
@@ -94,6 +98,8 @@ defmodule Bonfire.Social.Quotes do
   @doc """
   Requests permission to quote a post, checking boundaries and creating requests as needed.
 
+  Takes loaded objects or their ids. An id costs a query to load it, as the author has to be known to ask and notify them.
+
   Returns a tuple with {approved_quotes, pending_quotes} where:
   - approved_quotes can be tagged immediately
   - pending_quotes need quote requests after post creation
@@ -101,13 +107,32 @@ defmodule Bonfire.Social.Quotes do
   def process_quotes(user, quoted_objects, opts \\ [])
 
   def process_quotes(user, quoted_objects, opts) when is_list(quoted_objects) do
-    results = Enum.map(quoted_objects, &process_quote(user, &1, opts))
+    results =
+      quoted_objects
+      |> Enum.flat_map(&loaded_quoted_object/1)
+      # the same object can be given as an id and also found from its URL in the text
+      |> Enum.uniq_by(&id/1)
+      |> Enum.map(&process_quote(user, &1, opts))
 
     approved = for {:auto_approve, _} = result <- results, do: elem(result, 1)
     pending = for {:request_needed, _} = result <- results, do: elem(result, 1)
 
     {approved, pending}
   end
+
+  # loads without a boundary check, as `check_quote_permission/3` then checks that the user may read and quote it
+  defp loaded_quoted_object(id) when is_binary(id) do
+    case Bonfire.Common.Needles.get(id, skip_boundary_check: true) do
+      {:ok, object} ->
+        [object]
+
+      other ->
+        warn(other, "Could not find the object to quote: #{id}")
+        []
+    end
+  end
+
+  defp loaded_quoted_object(object), do: [object]
 
   def process_quote(user, quoted_object, opts) do
     check_quote_permission(user, quoted_object, opts)
@@ -131,8 +156,14 @@ defmodule Bonfire.Social.Quotes do
 
       # quoting shows the post, so both branches need `:read` too: `cannot_read` keeps the `:request` floor (to ask to follow or join), which must not let an excluded person ask to quote what they can't read
       Bonfire.Boundaries.can?(user, [:read, quote_verb()], quoted_object) ->
-        info(user_id, "User has permission to annotate")
-        {:auto_approve, quoted_object}
+        if by_remote_author?(quoted_object) do
+          # their server still has to be asked: it approves at once, and its Accept has the authorization that other instances check before they show the quote
+          info(user_id, "User has permission to quote a remote object, so request it")
+          {:request_needed, quoted_object}
+        else
+          info(user_id, "User has permission to annotate")
+          {:auto_approve, quoted_object}
+        end
 
       # Check if user can make a request about the post (manual approval)
       Bonfire.Boundaries.can?(user, [:read, :request], quoted_object) ->
@@ -142,6 +173,18 @@ defmodule Bonfire.Social.Quotes do
       true ->
         {:not_permitted, quoted_object}
     end
+  end
+
+  # asks the creator rather than the object, as a local post imported from elsewhere keeps a `Peered` row with its original URL, which makes the object itself read as remote
+  defp by_remote_author?(quoted_object) do
+    quoted_object =
+      repo().maybe_preload(
+        quoted_object,
+        [:peered, created: [creator: [character: [:peered]]]],
+        prune: true
+      )
+
+    not Bonfire.Social.is_local?(e(quoted_object, :created, :creator, nil) || quoted_object)
   end
 
   @doc """
@@ -172,6 +215,44 @@ defmodule Bonfire.Social.Quotes do
     end)
     |> info("Created quote requests for pending quotes")
     |> Enum.reject(&match?({:error, _}, &1))
+  end
+
+  @doc """
+  Creates requests that are accepted already, for the `approved_quotes` that `quote_post` was published with, because the `user` may quote those posts without asking. They tell each quoted author of the quote, and are what `reject_quote/3` looks up to take it back.
+
+  None is made for one's own posts, nor for what the instance's service actor made, which has nobody to tell. They aren't federated, as nobody has to be asked.
+  """
+  def create_accepted_quote_requests(user, approved_quotes, quote_post, opts \\ []) do
+    for quoted_object <- approved_quotes, not needs_no_approval?(user, quoted_object) do
+      with {:ok, request} <-
+             create_quote_request(
+               user,
+               quoted_object,
+               quote_post,
+               Keyword.put(opts, :skip_federation, true)
+             ) do
+        Requests.mark_accepted(request, opts)
+      end
+    end
+    |> info("Created accepted quote requests")
+  end
+
+  @doc """
+  Does the same for a post that `quoter` made on another instance, for those of the quotes it was received with that are of posts by people here. A server that doesn't know about approvals never sends a `QuoteRequest`, so without this the quoted author would not be told. When one does come, it finds this request.
+
+  Costs reading the received object's tags, and for one with tags, who made them.
+  """
+  def ap_receive_quotes(quoter, quote_post) do
+    quote_post = repo().maybe_preload(quote_post, [:tags], prune: true)
+
+    if e(quote_post, :tags, []) != [] do
+      quoted_here =
+        quote_post
+        |> Bonfire.Social.Tags.list_tags_quote()
+        |> Enum.reject(&by_remote_author?/1)
+
+      create_accepted_quote_requests(quoter, quoted_here, quote_post, incoming: true)
+    end
   end
 
   defp create_quote_request(user, quoted_object, quote_post, opts) do
@@ -208,6 +289,26 @@ defmodule Bonfire.Social.Quotes do
       quoted_object,
       opts |> Keyword.put(:skip_boundary_check, true)
     )
+  end
+
+  @doc """
+  The AP ids of the people on other instances that `post` is tied to by a quote, whatever was answered to the request: the authors it asked to quote, and those who asked to quote it. Their server has the post, from our `QuoteRequest` or because it fetched it to quote it, so it needs its edits and deletion too, even when nobody there follows the post's author.
+
+  Costs two queries on every edit and deletion of a post, plus who made the other posts when there are any. Limitation: finds nobody for the other post once that was deleted here.
+  """
+  def quote_participants_ap_ids(post) do
+    opts = [skip_boundary_check: true]
+
+    (Requests.all_objects_by_subject(post, quote_verb_id(), opts) ++
+       Requests.all_subjects_by_object(post, quote_verb_id(), opts))
+    |> Enum.reject(&is_nil/1)
+    |> repo().maybe_preload([:created], prune: true)
+    |> Enum.map(&e(&1, :created, :creator_id, nil))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> ActivityPub.Actor.list_cached()
+    |> Enum.reject(& &1.local)
+    |> Enum.map(& &1.ap_id)
   end
 
   def accept_quote(quote_object, quoted_object, opts \\ []) do
@@ -380,7 +481,7 @@ defmodule Bonfire.Social.Quotes do
     %{
       "href" => quoted_object_ap_id,
       "type" => "Link",
-      "rel" => "https://misskey-hub.net/ns#_misskey_quote",
+      "rel" => @misskey_quote_rel,
       "mediaType" => "application/ld+json; profile=\"https://www.w3.org/ns/activitystreams\""
     }
   end
@@ -393,7 +494,7 @@ defmodule Bonfire.Social.Quotes do
 
       has_quote_link? =
         Enum.any?(existing_tags, fn tag ->
-          is_map(tag) and tag["rel"] == "https://misskey-hub.net/ns#_misskey_quote"
+          is_map(tag) and tag["rel"] in [@fep_044f_quote_rel, @misskey_quote_rel]
         end)
 
       updated_data =
@@ -431,7 +532,7 @@ defmodule Bonfire.Social.Quotes do
         |> Map.put(
           "tag",
           Enum.reject(existing_tags, fn tag ->
-            is_map(tag) and tag["rel"] == "https://misskey-hub.net/ns#_misskey_quote"
+            is_map(tag) and tag["rel"] in [@fep_044f_quote_rel, @misskey_quote_rel]
           end)
         )
 
@@ -485,7 +586,7 @@ defmodule Bonfire.Social.Quotes do
                 quote_post_ap_id = adapter_utils && adapter_utils.federated_object_id(post)
 
                 case ActivityPub.quote_authorization(
-                       actor,
+                       quoted_author_actor(first_quote) || actor,
                        quoted_object_ap_id,
                        quote_post_ap_id
                      ) do
@@ -517,40 +618,262 @@ defmodule Bonfire.Social.Quotes do
   end
 
   @doc """
-  Separates quote Link tags from regular links in incoming AP tags.
-  Fetches the quoted objects and returns them alongside remaining non-quote links.
+  Adds `quote` to an outgoing AP `object` that is published with `pending_quotes` (objects that still need their author's approval), unless it has an approved one. Their server needs it to approve the quote: Mastodon can't when it already received the post without it (eg. for a follower).
+
+  Only that field, with no `quoteAuthorization` nor Link tag: servers that check approvals show the quote as pending, and others don't show it. Limitation: `quote` holds one object, so only the first pending quote is named.
   """
-  def ap_extract_quote_tags(tags, opts \\ [])
+  def ap_put_pending_quote(object, [pending_quote | _]) do
+    # a quoted object that was never federated has no AP id yet, and its URL depends on its locality
+    pending_quote = repo().maybe_preload(pending_quote, [:peered], prune: true)
 
-  # `opts` go to the fetch of each quoted object: `addressed_to:` (the local actors the quoting post is addressed to) has it signed as one of them, so its origin serves what it shows that actor
-  def ap_extract_quote_tags(tags, opts) when is_list(tags) do
-    for %{"type" => "Link", "href" => url} = tag <- tags, reduce: {[], []} do
-      {quotes, links} ->
-        case tag["rel"] do
-          "https://misskey-hub.net/ns#_misskey_quote" ->
-            case maybe_apply(
-                   Bonfire.Federate.ActivityPub.AdapterUtils,
-                   :get_or_fetch_and_create_by_uri,
-                   [url, opts],
-                   fallback_return: {:error, :not_found}
-                 ) do
-              {:ok, quoted_object} ->
-                debug(quoted_object, "fetched quoted object for link tag")
-                {[quoted_object | quotes], links}
-
-              e ->
-                error(e, "could not fetch quoted object from #{url}")
-                {quotes, links}
-            end
-
-          _ ->
-            {quotes, [tag | links]}
-        end
+    case maybe_apply(
+           Bonfire.Federate.ActivityPub.AdapterUtils,
+           :federated_object_id,
+           [pending_quote],
+           fallback_return: nil
+         ) do
+      ap_id when is_binary(ap_id) -> Map.put_new(object, "quote", ap_id)
+      _ -> object
     end
-    |> debug("separated quote tags and regular links")
   end
 
-  def ap_extract_quote_tags(_, _opts), do: {[], []}
+  def ap_put_pending_quote(object, _), do: object
+
+  # an authorization is its author's: other instances refuse one by anybody but the author of the quoted post
+  defp quoted_author_actor(quoted_object) do
+    quoted_object = repo().maybe_preload(quoted_object, [:created], prune: true)
+
+    with creator_id when is_binary(creator_id) <- e(quoted_object, :created, :creator_id, nil),
+         {:ok, actor} <- ActivityPub.Actor.get_cached(pointer: creator_id) do
+      actor
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Separates the quotes declared in an incoming post's AP `tags` from its regular links, fetching each quoted object.
+
+  Returns `{quotes, refused_urls, links}`:
+  - `quotes`: the quoted objects to embed now: the `quoter`'s own, and those whose policy lets them quote or that have no quote policy (see `quotable_by/2`), whichever field or tag the quote came in. In a post that declares no quote, a tag linking to an AP object (FEP-e232, with no quote `rel`) counts as one
+  - `refused_urls`: the URLs of the other quotes, to show as links. The ones with an authorization become quotes once that was checked, see `queue_authorization_check/2`
+  - `links`: the tags that are regular links
+
+  Options:
+  - `quote_post_id:` the post, when this is an edit of it. An edit only keeps quotes the post still has, so that it can't bring back one that was rejected or revoked: only a valid authorization adds a quote
+  - `authorized?:` whether the post says it has an authorization, so an edit keeps its quote while that is checked again
+  - the others go to the fetch of each quoted object: `addressed_to:` (the local actors the quoting post is addressed to) has it signed as one of them, so its origin serves what it shows that actor
+
+  Limitations: FEP-044f wants an authorization for every quote but one's own, so going by the policy, or by there being none, is more lenient than it allows. A server that doesn't know about authorizations can't ask for one, so its quotes of posts that need approval are only links, and its edits can't add a quote.
+  """
+  def ap_extract_quote_tags(quoter, tags, opts \\ [])
+
+  def ap_extract_quote_tags(quoter, tags, opts) when is_list(tags) do
+    {own_opts, fetch_opts} = Keyword.split(opts, [:quote_post_id, :authorized?])
+    quote_post_id = own_opts[:quote_post_id]
+
+    {quote_links, links} =
+      for(%{"type" => "Link", "href" => _} = tag <- tags, do: tag)
+      |> Enum.split_with(&(&1["rel"] in [@fep_044f_quote_rel, @misskey_quote_rel]))
+
+    # with no declared quote, a tag that links to an AP object is treated as one, as a link in the text is
+    {quote_links, links} =
+      if quote_links == [],
+        do: Enum.split_with(links, &links_to_ap_object?/1),
+        else: {quote_links, links}
+
+    {quotes, refused_urls} =
+      for %{"href" => url} <- Enum.uniq_by(quote_links, & &1["href"]), reduce: {[], []} do
+        {quotes, refused_urls} ->
+          case get_or_fetch_quoted(url, fetch_opts) do
+            {:ok, quoted_object} ->
+              embed? =
+                needs_no_approval?(quoter, quoted_object) or
+                  if(quote_post_id,
+                    do:
+                      already_quoted?(quote_post_id, quoted_object) and
+                        (own_opts[:authorized?] == true or
+                           quotable_unasked?(quoter, quoted_object)),
+                    else: quotable_unasked?(quoter, quoted_object)
+                  )
+
+              if embed?,
+                do: {[quoted_object | quotes], refused_urls},
+                else: {quotes, [url | refused_urls]}
+
+            e ->
+              error(e, "could not fetch quoted object from #{url}")
+              {quotes, [url | refused_urls]}
+          end
+      end
+
+    {quotes, refused_urls, links}
+    |> debug("separated quotes, refused quotes and regular links")
+  end
+
+  def ap_extract_quote_tags(_quoter, _, _opts), do: {[], [], []}
+
+  # a FEP-e232 object link
+  defp links_to_ap_object?(%{"mediaType" => media_type}) when is_binary(media_type),
+    do: String.contains?(media_type, "ld+json")
+
+  defp links_to_ap_object?(_), do: false
+
+  defp get_or_fetch_quoted(url, opts \\ []) do
+    maybe_apply(
+      Bonfire.Federate.ActivityPub.AdapterUtils,
+      :get_or_fetch_and_create_by_uri,
+      [url, opts],
+      fallback_return: {:error, :not_found}
+    )
+  end
+
+  @doc """
+  Of the objects a remote post by `quoter` links to in its text, those to embed as quotes: their own, those whose policy lets them quote, and remote ones with no quote policy (eg. from PeerTube), whose software gave the author no way to say. Unlike `check_quote_permission/3`, it doesn't say that the author's server must still be asked, as that is up to the quoter's server.
+  """
+  def quotable_by(quoter, objects) do
+    Enum.filter(objects, &(needs_no_approval?(quoter, &1) or quotable_unasked?(quoter, &1)))
+  end
+
+  defp quotable_unasked?(quoter, quoted_object) do
+    policy_allows?(quoter, quoted_object) or no_policy?(quoter, quoted_object)
+  end
+
+  # whether a remote post that the `quoter` or anyone here may read says nothing about who may quote it. An approval list that is empty is the same as none (FEP-044f). A local object always has a policy, its boundary. Neither has an actor, which is no post to quote.
+  defp no_policy?(nil, _quoted_object), do: false
+
+  defp no_policy?(quoter, quoted_object) do
+    with true <- by_remote_author?(quoted_object),
+         {:ok, %{data: %{"type" => type} = data}} <-
+           ActivityPub.Object.get_cached(pointer: id(quoted_object)),
+         false <- type in ActivityPub.Config.supported_actor_types() do
+      policy = e(data, "interactionPolicy", "canQuote", nil)
+
+      List.wrap(e(policy, "automaticApproval", [])) == [] and
+        List.wrap(e(policy, "manualApproval", [])) == [] and
+        (Bonfire.Boundaries.can?(:local, :read, quoted_object) == true or
+           Bonfire.Boundaries.can?(quoter, :read, quoted_object) == true)
+    else
+      _ -> false
+    end
+  end
+
+  # one's own post, or something the instance's service actor made, which has nobody to ask
+  defp needs_no_approval?(nil, _quoted_object), do: false
+
+  defp needs_no_approval?(user, quoted_object) do
+    quoted_object = repo().maybe_preload(quoted_object, [:created], prune: true)
+
+    id(user) in [e(quoted_object, :created, :creator_id, nil), id(quoted_object)] or
+      made_by_service_actor?(quoted_object)
+  end
+
+  defp policy_allows?(nil, _quoted_object), do: false
+
+  defp policy_allows?(user, quoted_object) do
+    verbs = [:read, quote_verb()]
+
+    # a remote post that anyone may quote grants that to the people here only (see `AdapterUtils.ap_incoming_interaction_policy_to_verb_grants/2`), as other instances go by the policy itself, so when it says so for all of them it says so for this remote person too
+    Bonfire.Boundaries.can?(user, verbs, quoted_object) == true or
+      (by_remote_author?(quoted_object) and
+         Bonfire.Boundaries.can?(:local, verbs, quoted_object) == true)
+  end
+
+  defp already_quoted?(quote_post_id, quoted_object) do
+    from(tagged in Bonfire.Tag.Tagged,
+      where: tagged.id == ^quote_post_id and tagged.tag_id == ^id(quoted_object)
+    )
+    |> repo().exists?()
+  end
+
+  @doc """
+  Adds a link to each quoted URL that isn't embedded to the `html` of an incoming post, unless the text already links to it (by its AP id, or its web page as Mastodon does) or has a fallback link of its own (`quote-inline`).
+  """
+  def link_refused_quotes(html, []), do: html
+
+  def link_refused_quotes(html, refused_urls) do
+    with {:ok, document} <- Floki.parse_fragment(html || ""),
+         [] <- Floki.find(document, ".quote-inline") do
+      linked =
+        document
+        |> Floki.attribute("a", "href")
+        |> MapSet.new(&URIs.normalise_for_comparison/1)
+
+      refused_urls
+      |> Enum.reject(fn url ->
+        Enum.any?([url, web_url(url)], &(URIs.normalise_for_comparison(&1) in linked))
+      end)
+      |> Enum.filter(&String.starts_with?(&1, ["https://", "http://"]))
+      |> Enum.map_join(fn url ->
+        escaped = url |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+        ~s(<p class="quote-inline">RE: <a href="#{escaped}">#{escaped}</a></p>)
+      end)
+      |> then(&"#{html}#{&1}")
+    else
+      _ -> html
+    end
+  end
+
+  defp web_url(ap_id) do
+    with {:ok, %{data: data}} <- ActivityPub.Object.get_cached(ap_id: ap_id) do
+      maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :ap_object_web_url, [data],
+        fallback_return: nil
+      )
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Queues a check of the quote authorization that an incoming post (`post_data`, its AP JSON) says it has, for each quote it declares. The post was made as `quote_post_id`. Does nothing when there is no authorization.
+  """
+  def queue_authorization_check(%{"quoteAuthorization" => auth_url} = post_data, quote_post_id)
+      when is_binary(auth_url) do
+    for %{"type" => "Link", "rel" => @fep_044f_quote_rel, "href" => quoted_url} <-
+          List.wrap(post_data["tag"]) do
+      %{"quote_post_id" => id(quote_post_id), "quoted_url" => quoted_url}
+      |> Bonfire.Social.QuoteAuthorizationWorker.new()
+      |> Oban.insert()
+    end
+  end
+
+  def queue_authorization_check(_post_data, _quote_post_id), do: []
+
+  @doc """
+  Checks the authorization of an incoming post's quote, then embeds the quote if it is valid, or removes it if it isn't (eg. it was revoked before an edit).
+
+  An authorization that isn't valid wins over a policy that allows the quote, as that is how a revoked one shows.
+
+  Sends nothing and leaves any request to quote as it is, since a failed check of what someone else sent is not the quoted author's answer. Returns `{:error, reason}` when it couldn't be checked, so it can be tried again.
+  """
+  def apply_authorization_check(quote_post_id, quoted_url) do
+    with {:ok, quote_post} <-
+           Bonfire.Common.Needles.get(quote_post_id, skip_boundary_check: true),
+         # with `peered`, as checking what the quoter may do needs to know if they are local, and `settings`, as tagging checks what they have enabled
+         quote_post =
+           repo().maybe_preload(quote_post,
+             created: [creator: [:settings, character: [:peered]]]
+           ),
+         {:ok, quoted_object} <- get_or_fetch_quoted(quoted_url) do
+      quoter = e(quote_post, :created, :creator, nil)
+
+      if needs_no_approval?(quoter, quoted_object) do
+        {:ok, :not_needed}
+      else
+        case check_quote_authorization(quote_post, quoted_object) do
+          {:ok, _} = valid ->
+            with {:ok, _} <- update_quote_add(quoter, quote_post, quoted_object, []), do: valid
+
+          {:not_authorized, _reason} = refused ->
+            update_quote_remove(quote_post, quoted_object)
+            refused
+
+          other ->
+            other
+        end
+      end
+    end
+  end
 
   def reject_quote(quote_object, quoted_object, opts \\ []) do
     # `verb:` here picks how the rejection federates, so it stays out of the request lookup, which would read it as the boundary verb to check
@@ -609,6 +932,11 @@ defmodule Bonfire.Social.Quotes do
     # `verb:` picks how the rejection federates (`:delete` deletes the QuoteAuthorization instead of sending a Reject), and is not passed on, where it would mean a boundary verb or override the `:update` below
     {reject_verb, opts} = Keyword.pop(opts, :verb)
 
+    # FEP-044f: what was accepted is revoked by deleting its authorization, as a Reject doesn't make that invalid for whoever checks it again. Only for a post by someone here, as the authorization is its author's
+    reject_verb =
+      reject_verb ||
+        if(e(request, :accepted_at, nil) && not by_remote_author?(quoted_object), do: :delete)
+
     with {:ok, request} <- Requests.mark_ignored(request, opts) |> info("ignored_quote_request"),
          {:ok, quote_object} <-
            update_quote_remove(quote_object, quoted_object) |> info("removed_quote_tag"),
@@ -619,7 +947,8 @@ defmodule Bonfire.Social.Quotes do
       # Then send Update for the now-unauthorized quote post (only if this is a local quote_post) 
       if Bonfire.Social.is_local?(quote_object) do
         Social.maybe_federate_and_gift_wrap_activity(
-          quoted_object_creator,
+          # the post is its author's to update, and nothing is sent in the name of a quoted author on another instance
+          e(quote_object, :created, :creator, nil) || quoted_object_creator,
           quote_object,
           opts ++ [verb: :update]
         )
@@ -634,15 +963,26 @@ defmodule Bonfire.Social.Quotes do
     with {:ok, ap_quote_object} <-
            ActivityPub.Object.get_cached(pointer: quote_object)
            |> info("ap_quote_object"),
+         authorization_url when is_binary(authorization_url) <-
+           ap_quote_object.data["quoteAuthorization"] || {:error, :not_found},
          {:ok, quote_auth} <-
-           ActivityPub.Object.get_cached(ap_id: ap_quote_object.data["quoteAuthorization"])
+           ActivityPub.Object.get_cached(ap_id: authorization_url)
            |> info("ap_quoteAuthorization"),
          {:ok, result} <-
            ActivityPub.delete(quote_auth,
-             bcc: e(ap_quote_object, :data, "to", []) ++ e(ap_quote_object, :data, "cc", [])
+             # who quoted, and whom they addressed the quote to
+             bcc:
+               Enum.uniq(
+                 List.wrap(ActivityPub.Object.actor_id_from_data(ap_quote_object.data)) ++
+                   List.wrap(e(ap_quote_object, :data, "to", [])) ++
+                   List.wrap(e(ap_quote_object, :data, "cc", []))
+               )
            ) do
       {:ok, result}
     else
+      {:error, :already_deleted} ->
+        {:ok, :ignore}
+
       {:error, :not_found} ->
         info("No quoteAuthorization found, nothing to delete")
         {:ok, :ignore}
@@ -777,13 +1117,44 @@ defmodule Bonfire.Social.Quotes do
            ActivityPub.Object.get_cached(pointer: quote_post) |> debug("quote_ap_json"),
          quote_auth_url when is_binary(quote_auth_url) <- ap_json["quoteAuthorization"],
          {:ok, authorization} <-
-           ActivityPub.Federator.Fetcher.fetch_fresh_object_from_id(quote_auth_url,
-             return_tombstones: true
-           )
+           fetch_authorization(quote_auth_url)
            |> debug("fetched fresh authorization") do
       {:ok, authorization}
     end
   end
+
+  # the document as its origin serves it now, not stored: fetching it as an object would take it for a post, refused for having no recipients, which FEP-044f's authorizations don't have
+  defp fetch_authorization(url) do
+    if String.starts_with?(url, ActivityPub.Web.base_url()) do
+      ActivityPub.Object.get_cached(ap_id: url)
+    else
+      with {:ok, %{} = data} <-
+             ActivityPub.Federator.Fetcher.fetch_remote_object_from_id(url,
+               return_tombstones: true
+             ) do
+        {:ok, %{data: data}}
+      end
+    end
+  end
+
+  # keeps a remote authorization, so that a `Delete` of it can be traced to the quote it was for
+  defp store_authorization(%{"id" => url} = data) when is_binary(url) do
+    with {:error, :not_found} <- ActivityPub.Object.get_cached(ap_id: url) do
+      ActivityPub.Object.insert(
+        data
+        |> Map.take(["id", "attributedTo"])
+        |> Map.merge(%{
+          "type" => "QuoteAuthorization",
+          "interactingObject" => ActivityPub.Object.get_ap_id(data["interactingObject"]),
+          "interactionTarget" => ActivityPub.Object.get_ap_id(data["interactionTarget"])
+        }),
+        false
+      )
+    end
+    |> debug("stored quote authorization")
+  end
+
+  defp store_authorization(_), do: nil
 
   @doc """
   Verifies that a quote authorization is valid.
@@ -812,6 +1183,20 @@ defmodule Bonfire.Social.Quotes do
       (quoted_object || get_first_quoted_object(quote_post))
       |> info("quoted_object for verification")
 
+    case check_quote_authorization(quote_post, quoted_object, authorization) do
+      {:not_authorized, reason} ->
+        info(reason, "Quote authorization invalid or revoked, removing quote tag if present")
+        reject_quote(quote_post, quoted_object)
+
+        {:not_authorized, reason}
+
+      other ->
+        other
+    end
+  end
+
+  # the check alone: unlike `verify_quote_authorization/3`, an authorization that isn't valid changes and sends nothing
+  defp check_quote_authorization(quote_post, quoted_object, authorization \\ nil) do
     case authorization || fetch_fresh_quote_authorization(quote_post, quoted_object) do
       {:ok, authorization} ->
         case ActivityPub.Object.is_deleted?(authorization) do
@@ -820,8 +1205,12 @@ defmodule Bonfire.Social.Quotes do
 
           false ->
             case verify_authorization_data(authorization, quote_post, quoted_object) do
-              {:ok, :valid} -> {:ok, :authorization_verified}
-              {:error, reason} -> {:not_authorized, reason}
+              {:ok, :valid} ->
+                store_authorization(authorization.data)
+                {:ok, :authorization_verified}
+
+              {:error, reason} ->
+                {:not_authorized, reason}
             end
         end
 
@@ -836,16 +1225,6 @@ defmodule Bonfire.Social.Quotes do
 
       {:error, other} ->
         err(other, "Unexpected error fetching quote authorization")
-    end
-    |> case do
-      {:not_authorized, reason} ->
-        info(reason, "Quote authorization invalid or revoked, removing quote tag if present")
-        reject_quote(quote_post, quoted_object)
-
-        {:not_authorized, reason}
-
-      other ->
-        other
     end
   end
 
@@ -881,6 +1260,9 @@ defmodule Bonfire.Social.Quotes do
            ),
          {:ok, quoted_actor} <- ActivityPub.Actor.get_cached(pointer: quoted_object_creator_id) do
       cond do
+        "QuoteAuthorization" not in List.wrap(auth_data["type"]) ->
+          error(auth_data["type"], "Not a quote authorization")
+
         # Check that authorization references correct objects
         auth_data["interactingObject"] != quote_ap_id ->
           error(
@@ -890,7 +1272,8 @@ defmodule Bonfire.Social.Quotes do
 
           error(quote_ap_id, "Quote post ID does not match authorization object")
 
-        auth_data["interactionTarget"] != quoted_ap_id ->
+        # its server may embed the quoted post for who can see it
+        ActivityPub.Object.get_ap_id(auth_data["interactionTarget"]) != quoted_ap_id ->
           error(
             auth_data["interactionTarget"],
             "authorization target does not match quote post ID"
@@ -963,7 +1346,16 @@ defmodule Bonfire.Social.Quotes do
            ActivityPub.quote_request(%{
              actor: actor,
              object: ap_quoted_object,
-             instrument: instrument,
+             # the post only says what it quotes once that is approved, but who approves it needs to know (FEP-044f: a quote post is an object with a `quote`)
+             instrument: %{
+               instrument
+               | data:
+                   Map.put(
+                     instrument.data,
+                     "quote",
+                     ActivityPub.Object.get_ap_id(ap_quoted_object)
+                   )
+             },
              local: true
            })
            |> info("created AP quote request") do
@@ -1093,11 +1485,20 @@ defmodule Bonfire.Social.Quotes do
              :pointer_id_from_ap_object,
              [ap_id],
              fallback_return: nil
-           ),
+           ) || pointer_id_from_ap_row(ap_id),
          {:ok, object} <- Bonfire.Common.Needles.get(pointer_id, skip_boundary_check: true) do
       {:ok, repo().maybe_preload(object, :peered)}
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  # what our own users made has no `Peered`
+  defp pointer_id_from_ap_row(ap_id) do
+    with {:ok, %{pointer_id: pointer_id}} <- ActivityPub.Object.get_cached(ap_id: ap_id) do
+      pointer_id
+    else
+      _ -> nil
     end
   end
 
@@ -1135,6 +1536,14 @@ defmodule Bonfire.Social.Quotes do
              quoted_object_ap_id: quoted_object_id
            )
            |> info("Updated local quote post with authorization") do
+      # vouched for by the Accept, so not fetched
+      store_authorization(%{
+        "id" => quote_authorization,
+        "attributedTo" => ActivityPub.Object.get_ap_id(accept_activity.data["actor"]),
+        "interactingObject" => quote_post,
+        "interactionTarget" => quoted_object_id
+      })
+
       {:ok, local_quote_post}
     else
       {:error, :not_found} ->
@@ -1196,6 +1605,42 @@ defmodule Bonfire.Social.Quotes do
       %{data: %{"type" => "Reject"}} = _activity,
       object
     )
+  end
+
+  # The quoted author revoked their authorization, which the AP layer checked with their server: the quote is no longer approved. When our user made the quote, the authorization is also dropped from their post and an Update tells the instances that have it.
+  # The `Delete` itself is forwarded to their followers by `ActivityPub.Federator.Forwarder`, when it is signed.
+  def ap_receive_activity(
+        _subject,
+        %{data: %{"type" => "Delete"}},
+        %{
+          data: %{
+            "type" => "Tombstone",
+            "formerType" => "QuoteAuthorization",
+            "interactingObject" => quote_ap_id,
+            "interactionTarget" => quoted_ap_id
+          }
+        }
+      )
+      when is_binary(quote_ap_id) and is_binary(quoted_ap_id) do
+    with {:ok, quote_post} <- quoted_object_by_ap_id(quote_ap_id),
+         {:ok, quoted_object} <- quoted_object_by_ap_id(quoted_ap_id),
+         {:ok, quote_post} <- update_quote_remove(quote_post, quoted_object) do
+      quote_post =
+        repo().maybe_preload(quote_post, created: [creator: [character: [:peered]]])
+
+      quoter = e(quote_post, :created, :creator, nil)
+
+      if quoter && Bonfire.Social.is_local?(quoter) do
+        remove_quote_authorization_from_ap_object(quote_post)
+        Social.maybe_federate_and_gift_wrap_activity(quoter, quote_post, verb: :update)
+      end
+
+      {:ok, quote_post}
+    else
+      e ->
+        info(e, "Do not have the quote whose authorization was revoked")
+        {:ok, :skip}
+    end
   end
 
   def ap_receive_activity(_subject, activity, _object) do

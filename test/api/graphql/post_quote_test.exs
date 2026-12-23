@@ -68,6 +68,37 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled do
              "expected the new post to quote-tag #{quoted_id}, got: #{inspect(Enum.map(quote_tags, &e(&1, :id, nil)))}"
     end
 
+    test "create_post with quote_id of someone else's post asks its author, who is notified", %{
+      me: me
+    } do
+      author = fake_user!()
+
+      {:ok, quoted} =
+        Bonfire.Posts.publish(
+          post_attrs: %{post_content: %{html_body: "<p>ask me before quoting</p>"}},
+          current_user: author,
+          boundary: "public"
+        )
+
+      {:ok, result} =
+        Absinthe.run(@create_quote, Schema,
+          variables: %{
+            "content" => %{"html_body" => "<p>quoting it</p>"},
+            "quoteId" => quoted.id
+          },
+          context: Schema.context(%{current_user: me})
+        )
+
+      refute result[:errors]
+      post_id = get_in(result, [:data, "create_post", "id"])
+
+      assert Bonfire.Social.Quotes.requested?(post_id, quoted)
+
+      assert Bonfire.Social.FeedLoader.feed_contains?(:notifications, "ask me before quoting",
+               current_user: author
+             )
+    end
+
     test "status exposes quoted posts for quote-card rendering", %{me: me} do
       {:ok, quoted} =
         Bonfire.Posts.publish(

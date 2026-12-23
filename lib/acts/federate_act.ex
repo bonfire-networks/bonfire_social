@@ -88,9 +88,9 @@ defmodule Bonfire.Social.Acts.Federate do
         info("ActivityPub: skip_federation was set")
 
         # do this anyway because we might need to create pending quote requests for local objects
-        maybe_create_pending_quote_requests(
+        maybe_create_quote_requests(
           current_user,
-          epic.assigns[:request_quotes],
+          epic.assigns,
           object,
           options
         )
@@ -103,9 +103,9 @@ defmodule Bonfire.Social.Acts.Federate do
         )
 
         # do this anyway because we might need to create pending quote requests for local objects
-        maybe_create_pending_quote_requests(
+        maybe_create_quote_requests(
           current_user,
-          epic.assigns[:request_quotes],
+          epic.assigns,
           object,
           options
         )
@@ -126,9 +126,9 @@ defmodule Bonfire.Social.Acts.Federate do
         warn(current_user, "ActivityPub: Skip pushing remote object")
 
         # should we do this here?
-        # maybe_create_pending_quote_requests(
+        # maybe_create_quote_requests(
         #   current_user,
-        #   epic.assigns[:request_quotes],
+        #   epic.assigns,
         #   object,
         #   options
         # )
@@ -145,12 +145,14 @@ defmodule Bonfire.Social.Acts.Federate do
                  options ++
                    [
                      ap_object: epic.assigns[ap_on],
-                     ap_bcc: epic.assigns[:ap_bcc]
+                     ap_bcc: epic.assigns[:ap_bcc],
+                     # their requests are only made below, once the post they ask about was sent
+                     pending_quotes: epic.assigns[:request_quotes]
                    ]
                ) do
-          maybe_create_pending_quote_requests(
+          maybe_create_quote_requests(
             current_user,
-            epic.assigns[:request_quotes],
+            epic.assigns,
             object,
             options
           )
@@ -173,9 +175,9 @@ defmodule Bonfire.Social.Acts.Federate do
                      ap_bcc: epic.assigns[:ap_bcc]
                    ]
                ) do
-          maybe_create_pending_quote_requests(
+          maybe_create_quote_requests(
             current_user,
-            epic.assigns[:request_quotes],
+            epic.assigns,
             object,
             options
           )
@@ -220,16 +222,23 @@ defmodule Bonfire.Social.Acts.Federate do
 
   defp local_for_action?(_action, object), do: Social.is_local?(object)
 
-  defp maybe_create_pending_quote_requests(
-         current_user,
-         request_quotes,
-         object,
-         options
-       ) do
-    if request_quotes && Bonfire.Common.Extend.module_enabled?(Bonfire.Social.Quotes) do
+  # for the quotes that `Bonfire.Tag.Acts.Tag` sorted: `request_quotes` need approval, `accepted_quotes` are in the post already
+  defp maybe_create_quote_requests(current_user, assigns, object, options) do
+    request_quotes = assigns[:request_quotes] || []
+    accepted_quotes = assigns[:accepted_quotes] || []
+
+    if (request_quotes != [] or accepted_quotes != []) and
+         Bonfire.Common.Extend.module_enabled?(Bonfire.Social.Quotes) do
       Bonfire.Social.Quotes.create_quote_requests(
         current_user,
         request_quotes,
+        object,
+        options
+      )
+
+      Bonfire.Social.Quotes.create_accepted_quote_requests(
+        current_user,
+        accepted_quotes,
         object,
         options
       )

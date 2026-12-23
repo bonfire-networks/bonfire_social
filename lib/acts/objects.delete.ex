@@ -92,6 +92,7 @@ defmodule Bonfire.Social.Acts.Objects.Delete do
             )
           )
           |> Kernel.++(allowed_followers(object, ap_object))
+          |> Kernel.++(quote_participants(object))
           |> Enum.uniq()
         )
 
@@ -132,4 +133,17 @@ defmodule Bonfire.Social.Acts.Objects.Delete do
   end
 
   defp allowed_followers(_object, _ap_object), do: []
+
+  # Who a post quotes and who quotes it, or asked to: their server has the post because of that. Read before deleting, as the requests go with the post.
+  defp quote_participants(object) do
+    if Map.get(object, :character),
+      do: [],
+      else:
+        Bonfire.Common.Utils.maybe_apply(
+          Bonfire.Social.Quotes,
+          :quote_participants_ap_ids,
+          [object],
+          fallback_return: []
+        )
+  end
 end

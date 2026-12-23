@@ -112,6 +112,60 @@ defmodule Bonfire.Social.ThreadQuotesTest do
     assert next_page.page_info.end_cursor == nil
   end
 
+  # who may quote without asking still quotes at once, but the author is told of it and can take it back
+  describe "quoting a post I may quote without asking" do
+    setup %{alice: alice, bob: bob} do
+      quoted = publish(alice, to_circles: [{bob.id, verbs: [:quote]}])
+
+      assert {:auto_approve, _} = Quotes.check_quote_permission(bob, quoted),
+             "control: Bob doesn't have to ask"
+
+      {:ok, quoted: quoted, quoting: publish(bob, quotes: [quoted])}
+    end
+
+    test "shows the quote at once, and tells the author", context do
+      assert quoted_ids(context.quoting) == [context.quoted.id]
+
+      assert [activity] = quote_asks_in_notifications(context.alice)
+
+      assert Bonfire.Social.Activities.experienced_as(activity, context.alice.id) ==
+               :quote_request
+
+      # already answered, so there is nothing to approve
+      assert {:ok, %{accepted_at: %DateTime{}}} =
+               Quotes.requested(context.quoting, context.quoted)
+    end
+
+    test "doesn't tell the one who quoted that it was approved, as they never asked", context do
+      assert quote_asks_in_notifications(context.bob) == []
+    end
+
+    test "can be revoked by the author", context do
+      assert {:ok, _} =
+               Quotes.reject_quote(context.quoting.id, context.quoted.id,
+                 current_user: context.alice
+               )
+
+      assert quoted_ids(context.quoting) == []
+    end
+
+    test "can be removed by the one who quoted", context do
+      assert {:ok, _} =
+               Quotes.reject_quote(context.quoting.id, context.quoted.id,
+                 current_user: context.bob
+               )
+
+      assert quoted_ids(context.quoting) == []
+    end
+  end
+
+  test "quoting my own post notifies nobody", %{alice: alice, post: post} do
+    quoting = publish(alice, quotes: [post])
+
+    assert quoted_ids(quoting) == [post.id], "control: it is a quote"
+    assert quote_asks_in_notifications(alice) == []
+  end
+
   # `check_quote_permission/3` reads the `:request` verb on the quoted post to decide between "ask the author" and "not allowed at all" (`quotes.ex:129`). Asking to quote is available by default, so a public or local post grants `:request` and a stranger gets `:request_needed` rather than a refusal. Both cases are asserted because they are one branch apart: a bug that stops granting `:request` turns every ask into `:not_permitted`, which looks like a deliberate refusal.
   describe "asking to quote a post" do
     test "a stranger may ask to quote a public post", %{bob: bob} do
@@ -136,6 +190,18 @@ defmodule Bonfire.Social.ThreadQuotesTest do
              "the control: `:request_needed` above is about permission, not about every path returning it"
     end
 
+    # an API client can send the quoted post's id, and also have its URL in the text (which gives the loaded post)
+    test "a post given both as an id and loaded is only asked for once", %{bob: bob} do
+      alice = fake_user!()
+      post = publish(alice, boundary: "public")
+
+      assert {[], [quoted]} = Quotes.process_quotes(bob, [post.id])
+      assert quoted.id == post.id
+
+      assert {[], [_]} = Quotes.process_quotes(bob, [post.id, post])
+      assert {[_], []} = Quotes.process_quotes(alice, [post, post.id])
+    end
+
     # `cannot_read` keeps the `:request` floor so an excluded person may still ask to follow or join, but asking to quote a post means showing it, so it needs `:read` as well.
     test "someone excluded from reading a post may not ask to quote it", %{bob: bob} do
       alice = fake_user!()
@@ -157,6 +223,16 @@ defmodule Bonfire.Social.ThreadQuotesTest do
       assert {:error, _} = Quotes.requested(post, quoted)
       assert Bonfire.Social.Tags.list_tags_quote(post) == []
     end
+  end
+
+  # read again, as the tags loaded on a post can be from before a change
+  defp quoted_ids(post) do
+    assert {:ok, post} = Posts.read(post.id, skip_boundary_check: true)
+
+    post
+    |> repo().preload(:tags, force: true)
+    |> Bonfire.Social.Tags.list_tags_quote()
+    |> Enum.map(& &1.id)
   end
 
   defp publish(user, opts \\ []) do

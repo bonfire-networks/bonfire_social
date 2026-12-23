@@ -970,12 +970,13 @@ defmodule Bonfire.Social.PostContents do
   end
 
   def ap_receive_attrs_prepare(
-        _creator,
+        creator,
         activity_data,
         post_data,
         direct_recipients \\ [],
         reply_to_title \\ nil,
         # `delivered_to:` whom the activity was delivered for, when its delivery said (it knows whose inbox the activity came to)
+        # `quote_post_id:` the post being edited, see `Bonfire.Social.Quotes.ap_extract_quote_tags/3`
         opts \\ []
       ) do
     tags =
@@ -1044,8 +1045,10 @@ defmodule Bonfire.Social.PostContents do
 
     # Handle quote posts and regular links separately
     # a quoted post is fetched signed as a local actor the quoting post is for (the owner of the inbox it came to, one it is addressed to, or a follower of its sender)
-    {quote_tags, regular_links} =
-      Bonfire.Social.Quotes.ap_extract_quote_tags(tags,
+    {quote_tags, refused_quote_urls, regular_links} =
+      Bonfire.Social.Quotes.ap_extract_quote_tags(creator, tags,
+        quote_post_id: opts[:quote_post_id],
+        authorized?: is_binary(post_data["quoteAuthorization"]),
         addressed_to:
           Enum.uniq(
             (opts[:delivered_to] ||
@@ -1061,10 +1064,13 @@ defmodule Bonfire.Social.PostContents do
       hashtags: hashtags,
       # Add quote tags here
       tags: quote_tags,
+      # so that a link in its text doesn't become a second quote (see `Bonfire.Files.Acts.URLPreviews`)
+      declares_quotes: quote_tags != [] or refused_quote_urls != [],
       post_content: %{
         name: unless_repeating_title(post_data["name"], reply_to_title),
         summary: unless_repeating(post_data["summary"], post_data["name"], post_data["content"]),
-        html_body: post_data["content"]
+        html_body:
+          Bonfire.Social.Quotes.link_refused_quotes(post_data["content"], refused_quote_urls)
       },
       created: %{
         date: post_data["published"]
@@ -1115,7 +1121,9 @@ defmodule Bonfire.Social.PostContents do
     creator = repo().maybe_preload(creator, :settings)
 
     attrs =
-      ap_receive_attrs_prepare(creator, activity_data, post_data)
+      ap_receive_attrs_prepare(creator, activity_data, post_data, [], nil,
+        quote_post_id: pointer_id
+      )
       |> debug("attrs from ap_receive_attrs_prepare")
 
     with {:ok, edited} <-
