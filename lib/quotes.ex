@@ -520,7 +520,10 @@ defmodule Bonfire.Social.Quotes do
   Separates quote Link tags from regular links in incoming AP tags.
   Fetches the quoted objects and returns them alongside remaining non-quote links.
   """
-  def ap_extract_quote_tags(tags) when is_list(tags) do
+  def ap_extract_quote_tags(tags, opts \\ [])
+
+  # `opts` go to the fetch of each quoted object: `addressed_to:` (the local actors the quoting post is addressed to) has it signed as one of them, so its origin serves what it shows that actor
+  def ap_extract_quote_tags(tags, opts) when is_list(tags) do
     for %{"type" => "Link", "href" => url} = tag <- tags, reduce: {[], []} do
       {quotes, links} ->
         case tag["rel"] do
@@ -528,7 +531,7 @@ defmodule Bonfire.Social.Quotes do
             case maybe_apply(
                    Bonfire.Federate.ActivityPub.AdapterUtils,
                    :get_or_fetch_and_create_by_uri,
-                   [url],
+                   [url, opts],
                    fallback_return: {:error, :not_found}
                  ) do
               {:ok, quoted_object} ->
@@ -547,7 +550,7 @@ defmodule Bonfire.Social.Quotes do
     |> debug("separated quote tags and regular links")
   end
 
-  def ap_extract_quote_tags(_), do: {[], []}
+  def ap_extract_quote_tags(_, _opts), do: {[], []}
 
   def reject_quote(quote_object, quoted_object, opts \\ []) do
     # `verb:` here picks how the rejection federates, so it stays out of the request lookup, which would read it as the boundary verb to check

@@ -974,7 +974,9 @@ defmodule Bonfire.Social.PostContents do
         activity_data,
         post_data,
         direct_recipients \\ [],
-        reply_to_title \\ nil
+        reply_to_title \\ nil,
+        # `delivered_to:` whom the activity was delivered for, when its delivery said (it knows whose inbox the activity came to)
+        opts \\ []
       ) do
     tags =
       (List.wrap(activity_data["tag"]) ++
@@ -1041,7 +1043,16 @@ defmodule Bonfire.Social.PostContents do
       |> debug("incoming mentions")
 
     # Handle quote posts and regular links separately
-    {quote_tags, regular_links} = Bonfire.Social.Quotes.ap_extract_quote_tags(tags)
+    # a quoted post is fetched signed as a local actor the quoting post is for (the owner of the inbox it came to, one it is addressed to, or a follower of its sender)
+    {quote_tags, regular_links} =
+      Bonfire.Social.Quotes.ap_extract_quote_tags(tags,
+        addressed_to:
+          Enum.uniq(
+            (opts[:delivered_to] ||
+               maybe_apply(ActivityPub.Utils, :delivered_to, [activity_data], fallback_return: [])) ++
+              maybe_apply(ActivityPub.Utils, :local_addressees, [post_data], fallback_return: [])
+          )
+      )
 
     %{
       local: false,
