@@ -7,6 +7,9 @@ defmodule Bonfire.Social.BulkDeleteTest do
   @moduletag :backend
   @moduletag capture_log: true
 
+  @events? Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings)
+  @no_events "needs events, from `bonfire_gatherings`"
+
   import Bonfire.Posts.Fake
 
   alias Bonfire.Gatherings.Events
@@ -77,6 +80,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
   defp activity_id(row), do: e(row, :activity, :id, nil)
 
   describe "count" do
+    if !@events?, do: @tag(skip: @no_events)
+
     test "counts only my events when asked for events", %{me: me, other: other} do
       create_event!(me)
       create_event!(me, "Second party")
@@ -113,6 +118,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
   end
 
   describe "preview and pages" do
+    if !@events?, do: @tag(skip: @no_events)
+
     test "the preview feed, the pages and the count select the same activities", %{
       me: me,
       other: other
@@ -150,6 +157,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
       |> List.flatten()
     end
 
+    if !@events?, do: @tag(skip: @no_events)
+
     test "every page carries the object of each activity", %{me: me} do
       objects = [
         create_post!(me),
@@ -178,6 +187,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
   end
 
   describe "delete_activity" do
+    if !@events?, do: @tag(skip: @no_events)
+
     test "removes my post, my reply and my event", %{me: me, other: other} do
       post = create_post!(me)
       someone_elses = create_post!(other)
@@ -245,6 +256,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
       :ok
     end
 
+    if !@events?, do: @tag(skip: @no_events)
+
     test "deletes my events over several pages, and leaves my posts and other people's events", %{
       me: me,
       other: other
@@ -259,6 +272,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
       refute Enum.any?(posts, &gone?/1)
       refute gone?(their_event)
     end
+
+    if !@events?, do: @tag(skip: @no_events)
 
     test "tells me how many it deleted and how many failed", %{me: me} do
       PubSub.subscribe(me.id, current_user: me)
@@ -319,6 +334,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
       |> Enum.filter(&(&1.args["op"] == "publish_one"))
     end
 
+    if !@events?, do: @tag(skip: @no_events)
+
     test "with federation on, each deletion queues a delivery for me", %{me: me} do
       remote_follower!(me)
       create_event!(me)
@@ -341,6 +358,8 @@ defmodule Bonfire.Social.BulkDeleteTest do
 
       assert Enum.all?(deletes, &(&1.args["user_id"] == me.id))
     end
+
+    if !@events?, do: @tag(skip: @no_events)
 
     test "with federation off, no delivery is queued", %{me: me} do
       # the same setup as with federation on, where the deletions are delivered
