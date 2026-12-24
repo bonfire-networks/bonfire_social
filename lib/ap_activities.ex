@@ -58,6 +58,9 @@ defmodule Bonfire.Social.APActivities do
 
   """
   def ap_receive_activity(creator, activity, object, extra_opts \\ []) do
+    # settings: tagging the activity, making topics of its categories and boosting it into them all read the creator's settings. `prune: true` because a creator is not always a user
+    creator = repo().maybe_preload(creator, [:settings], prune: true)
+
     is_public? =
       maybe_apply(
         Bonfire.Federate.ActivityPub.AdapterUtils,

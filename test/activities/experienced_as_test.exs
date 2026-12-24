@@ -222,7 +222,7 @@ defmodule Bonfire.Social.ExperiencedAsTest do
     assert Activities.experienced_as(activity_for(post)) == :write
   end
 
-  test "a join stays a join, whether or not its edge is loaded, unless its edge type is declared as something else" do
+  test "a join stays a join, whether or not its edge is loaded" do
     group_join = %{verb: %{verb: "Join"}, subject_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}
 
     assert Activities.experienced_as(group_join) == :join
@@ -232,11 +232,17 @@ defmodule Bonfire.Social.ExperiencedAsTest do
                table_id: Bonfire.Common.Types.table_id(Bonfire.Data.Social.Follow)
              })
            ) == :join
+  end
 
-    assert Activities.experienced_as(
-             Map.put(group_join, :edge, %{
-               table_id: Bonfire.Common.Types.table_id(Bonfire.Gatherings.RSVP.Going)
-             })
-           ) == :rsvp_going
+  # the answers to an event are declared by the events extension (`edge_experiences` in its config)
+  if !Bonfire.Common.Extend.extension_enabled?(:bonfire_gatherings),
+    do: @tag(skip: "needs bonfire_gatherings")
+
+  test "a join whose edge type is declared as something else is read as that" do
+    assert Activities.experienced_as(%{
+             verb: %{verb: "Join"},
+             subject_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+             edge: %{table_id: Bonfire.Common.Types.table_id(Bonfire.Gatherings.RSVP.Going)}
+           }) == :rsvp_going
   end
 end
