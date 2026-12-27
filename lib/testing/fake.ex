@@ -325,6 +325,24 @@ defmodule Bonfire.Social.Fake do
         # TODO
         {nil, nil}
 
+      # the feed that `bonfire_gatherings` declares: an event the user organises. Via maybe_apply, as `bonfire_gatherings` depends on `bonfire_social`
+      :my_events ->
+        starts = DateTime.add(DateTime.utc_now(), 1, :day)
+
+        {:ok, event} =
+          Common.Utils.maybe_apply(Bonfire.Gatherings.Events, :create, [
+            [
+              current_user: user,
+              boundary: "public",
+              event_attrs: %{
+                post_content: %{name: "my event #{i}", html_body: "event I organise #{i}"},
+                time_span: %{has_beginning: starts, has_end: DateTime.add(starts, 1, :hour)}
+              }
+            ]
+          ])
+
+        {event, nil}
+
       :books ->
         # TODO
         {nil, nil}
