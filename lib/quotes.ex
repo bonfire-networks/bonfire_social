@@ -723,7 +723,8 @@ defmodule Bonfire.Social.Quotes do
     maybe_apply(
       Bonfire.Federate.ActivityPub.AdapterUtils,
       :get_or_fetch_and_create_by_uri,
-      [url, opts],
+      # the quoted post as an incoming post names it, so an id rather than a link from a person
+      [url, Keyword.put(opts, :exact_id, true)],
       fallback_return: {:error, :not_found}
     )
   end

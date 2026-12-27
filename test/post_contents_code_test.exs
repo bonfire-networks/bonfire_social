@@ -43,6 +43,19 @@ defmodule Bonfire.Social.PostContentsCodeTest do
     end
   end
 
+  test "a fenced code block keeps its newlines" do
+    html = Text.maybe_markdown_to_html("```\na = 1\nb = 2\n\nc = 3\n```")
+
+    assert String.replace(html, ~r/<[^>]*>/, "") =~ "a = 1\nb = 2\n\nc = 3"
+  end
+
+  test "a newline after a line break written inside preformatted HTML is kept" do
+    html = Text.maybe_markdown_to_html("text\n\n<pre>a<br>\nb</pre>\n\nc\nd")
+
+    assert html =~ ~r{<pre>a<br ?/?>\nb</pre>}
+    assert html =~ ~r{<p>c<br ?/?>d</p>}
+  end
+
   test "code is stored verbatim when the format comes from the user's editor, as the composer submits it" do
     assert %{html_body: body} =
              PostContents.parse_and_prepare_contents(
