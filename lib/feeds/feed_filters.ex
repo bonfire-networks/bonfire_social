@@ -107,7 +107,7 @@ defmodule Bonfire.Social.FeedFilters do
       values: [:upcoming, :current, :past, :past_and_current, :current_and_upcoming],
       default: nil
 
-    # happening during a period (two fields, not four): ending at or after `happening_from`, and starting at or before `happening_until`, so a festival that started before the weekend is in "this weekend"; either alone means from or until that time. Something with no end ends at the end of the day it starts.
+    # happening during a period (two fields, not four): ending after `happening_from` (or starting right at it), and starting before `happening_until`, so a festival that started before the weekend is in "this weekend"; either alone means from or until that time. Something with no end ends at the end of the day it starts.
     field :happening_from, :utc_datetime_usec, default: nil
     field :happening_until, :utc_datetime_usec, default: nil
     field :sort_order, Ecto.Enum, values: [:asc, :desc], default: :desc

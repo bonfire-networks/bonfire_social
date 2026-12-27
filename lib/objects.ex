@@ -685,18 +685,18 @@ defmodule Bonfire.Social.Objects do
     |> where(^time_span_where(side, now))
   end
 
-  # happening during a period: still going at its start (ends at or after it)...
+  # happening during a period: still going after its start, or starting right at it. Not what ends at that very moment, as something with no end does at midnight (`time_span_end/1`), or each day would have the day before's...
   def maybe_filter(query, {:happening_from, %DateTime{} = from}, _opts) do
     query
     |> join_time_span()
-    |> where([object_time_span: ts], time_span_end(ts) >= ^from)
+    |> where([object_time_span: ts], time_span_end(ts) > ^from or ts.has_beginning >= ^from)
   end
 
-  # ...and begun by its end (starts at or before it)
+  # ...and begun before its end, which is the start of the next period (eg. the next midnight)
   def maybe_filter(query, {:happening_until, %DateTime{} = until}, _opts) do
     query
     |> join_time_span()
-    |> where([object_time_span: ts], ts.has_beginning <= ^until)
+    |> where([object_time_span: ts], ts.has_beginning < ^until)
   end
 
   def maybe_filter(query, filters, _opts) do
