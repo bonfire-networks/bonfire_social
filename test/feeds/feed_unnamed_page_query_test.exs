@@ -101,4 +101,117 @@ defmodule Bonfire.Social.FeedUnnamedPageQueryTest do
              "expected other queries to stay named, got: #{inspect(other_queries)}"
     end
   end
+
+  describe "a page newer than a cursor, with nothing to show" do
+    setup %{author: author} do
+      %{edges: [newest | _]} = posts_by(author, author, limit: 5)
+
+      {:ok, reader: fake_user!("feed empty page reader"), cursor: newest.activity.id}
+    end
+
+    test "reads no further window when nothing is newer", %{
+      author: author,
+      reader: reader,
+      cursor: cursor
+    } do
+      {page, queries} =
+        capture_queries(fn -> posts_by(author, reader, before: cursor, limit: 1) end)
+
+      assert page.edges == []
+      assert %{end_cursor: nil, start_cursor: nil} = page.page_info
+      assert_only_first_window(queries)
+    end
+
+    test "reads no further window when the few newer posts are all hidden from the reader", %{
+      author: author,
+      reader: reader,
+      cursor: cursor
+    } do
+      publish_many(author, "mentions", 2)
+
+      assert length(posts_by(author, author, before: cursor, limit: 5).edges) == 2,
+             "the newer posts should be in the feed for their author"
+
+      {page, queries} =
+        capture_queries(fn -> posts_by(author, reader, before: cursor, limit: 1) end)
+
+      assert page.edges == []
+      assert_only_first_window(queries)
+    end
+
+    test "still finds a visible post behind more hidden ones than a window holds", %{
+      author: author,
+      reader: reader,
+      cursor: cursor
+    } do
+      # with `limit: 1` each of the two windows holds 7 activities
+      publish_many(author, "mentions", 14)
+      visible = fake_post!(author, "public", %{post_content: %{html_body: "Behind the hidden"}})
+
+      {page, queries} =
+        capture_queries(fn -> posts_by(author, reader, before: cursor, limit: 1) end)
+
+      assert FeedLoader.feed_contains?(page, visible)
+
+      # shows that `whole_feed_page_query?/1`, which the other tests refute, does recognise that query
+      assert Enum.any?(queries, &whole_feed_page_query?/1)
+    end
+
+    test "doesn't skip a visible post just after a first window of hidden ones, when the page is smaller than the default",
+         %{author: author, reader: reader, cursor: cursor} do
+      Process.put([:bonfire, :default_pagination_limit], 6)
+
+      # with `limit: 1` the first window holds 7 activities, and twice the default page size is 12
+      publish_many(author, "mentions", 8)
+      nearest = fake_post!(author, "public", %{post_content: %{html_body: "Nearest visible"}})
+      publish_many(author, "mentions", 4)
+      further = fake_post!(author, "public", %{post_content: %{html_body: "Further visible"}})
+
+      # control: a page big enough to need no second window has both, the newest first
+      assert %{edges: [first, second]} = posts_by(author, reader, before: cursor, limit: 6)
+      assert first.activity.object_id == further.id
+      assert second.activity.object_id == nearest.id
+
+      assert %{edges: [entry]} = posts_by(author, reader, before: cursor, limit: 1)
+
+      assert entry.activity.object_id == nearest.id,
+             "expected the visible post nearest the cursor, got #{if entry.activity.object_id == further.id, do: "the further one, so the nearest was skipped", else: "another"}"
+    end
+  end
+
+  defp posts_by(author, reader, paginate) do
+    FeedLoader.feed(
+      :custom,
+      %{subjects: [author.id], activity_types: [:create], time_limit: 0},
+      current_user: reader,
+      query_with_deferred_join: true,
+      paginate: paginate
+    )
+  end
+
+  defp publish_many(author, boundary, count) do
+    for i <- 1..count do
+      fake_post!(author, boundary, %{post_content: %{html_body: "Newer #{i}"}})
+    end
+  end
+
+  # the page is read through a subquery that picks a window of candidates first
+  defp windowed_page_query?(sql),
+    do: sql =~ "bonfire_data_social_feed_publish" and sql =~ "INNER JOIN (SELECT"
+
+  # the last resort, with no window: checks boundaries and joins preloads over the whole feed
+  defp whole_feed_page_query?(sql),
+    do:
+      sql =~ "bonfire_data_social_feed_publish" and sql =~ ~r/LIMIT \$\d+$/ and
+        not windowed_page_query?(sql)
+
+  defp assert_only_first_window(queries) do
+    assert [_] = Enum.filter(queries, &windowed_page_query?/1)
+    refute Enum.any?(queries, &whole_feed_page_query?/1)
+
+    named = named_statements()
+
+    refute Enum.any?(queries, &(&1 =~ "bonfire_data_social_feed_publish" and &1 in named)),
+           "expected every query on the feed to be unnamed"
+  end
 end

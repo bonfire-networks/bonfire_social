@@ -1013,11 +1013,23 @@ defmodule Bonfire.Social.FeedLoader do
         with %Ecto.Query{} = deferred_query <-
                maybe_prepare_per_media_query(query, filters, opts) ||
                  maybe_prepare_and_boundarise_feed_deferred_query(query, filters, opts),
-             %{edges: []} when per_media? != true <-
+             %{edges: []} = empty_page when per_media? != true <-
                paginate_page_query(deferred_query, opts) do
-          debug("empty results in deferred join, trying pagination to next window")
-          # WIP: Try paginating to the next window of results if the initial one is empty
-          paginate_and_boundarise_feed_deferred_fallback(query, filters, opts)
+          {candidates, window} = deferred_window(deferred_query)
+
+          if window_reached_end?(candidates, window) do
+            debug("empty results in deferred join, and nothing left to read after it")
+            empty_page
+          else
+            debug("empty results in deferred join, trying pagination to next window")
+            # WIP: Try paginating to the next window of results if the initial one is empty
+            paginate_and_boundarise_feed_deferred_fallback(
+              query,
+              filters,
+              opts,
+              (opts[:deferred_join_offset] || 0) + window
+            )
+          end
         else
           nil ->
             debug("deferred join is not enabled")
@@ -1034,6 +1046,27 @@ defmodule Bonfire.Social.FeedLoader do
             result
         end
     end
+  end
+
+  # The window of candidates a deferred page query reads: its inner query (before boundaries), and how many ids that can hold.
+  defp deferred_window(%Ecto.Query{joins: joins}) do
+    # Ecto keeps a joined subquery as the `from` of a query
+    %{source: %Ecto.Query{from: %{source: %Ecto.SubQuery{query: inner_query}}} = candidates} =
+      Enum.find(joins, &(&1.as == :deferred_join_subquery))
+
+    %{limit: %{params: [{window, _type}]}} = inner_query
+
+    {candidates, window}
+  end
+
+  # Whether a window of candidates had fewer than it can hold, so there are none beyond it and a wider search can't find more. It matters most for an app polling for newer posts when there are none: the last fallback has no window, and Postgres overestimates the rows of an id range that ends past the newest one (it can't interpolate between uuids), so it joined whole tables and timed out.
+  # Costs one query, which counts the window's ids.
+  defp window_reached_end?(candidates, window) do
+    repo().aggregate(
+      candidates,
+      :count,
+      Keyword.put(repo().default_repo_opts(), :prepare, :unnamed)
+    ) < window
   end
 
   # A date-sorted media page reads the activities of its newest candidate media only (see `Bonfire.Social.Media.candidate_media_ids_query/3`), and some of those may have none to show (out of the time window, not visible, not in the feed). A page that comes up short (Paginator gives no `end_cursor` for it, so the feed would end) is read again from the same cursor with twice as many candidates, until the page fills or no media remain beyond them.
@@ -1213,8 +1246,8 @@ defmodule Bonfire.Social.FeedLoader do
 
   # Only for the "previous join window came back empty" retry: widens the window AND skips past the rows already scanned. Never call this for an ordinary cursor page, as the offset would drop activities the reader has not seen yet (issue #2245).
   defp paginate_and_boundarise_feed_deferred_multiplied_opts(
-         previous_deferred_join_multiply_limit,
          deferred_join_multiply_limit,
+         next_offset,
          opts
        ) do
     # Create new pagination options with the cursor from the empty result
@@ -1231,16 +1264,14 @@ defmodule Bonfire.Social.FeedLoader do
         # after: after_cursor,
         # Increase the limit to fetch more results
         deferred_join_multiply_limit: deferred_join_multiply_limit,
-        # Change the pagination offset to match - FIXME: shouldn't this use the previous limit?
-        deferred_join_offset:
-          (previous_deferred_join_multiply_limit || 2) *
-            (opts[:limit] || Bonfire.Common.Config.get(:default_pagination_limit, 10))
+        # where the previous window ended: any further on would skip activities that no window has read
+        deferred_join_offset: next_offset
       ]
       |> info("Empty results in first join window, attempting pagination to next window")
     )
   end
 
-  defp paginate_and_boundarise_feed_deferred_fallback(query, filters, opts) do
+  defp paginate_and_boundarise_feed_deferred_fallback(query, filters, opts, next_offset) do
     # WIP: Try paginating to the next window of results if the initial one is empty
 
     next_page_opts =
@@ -1254,11 +1285,9 @@ defmodule Bonfire.Social.FeedLoader do
         |> Keyword.put(:deferred_join_offset, previous_limit)
         |> debug("unlimited opts for per_media non-deferred query")
       else
-        previous_deferred_join_multiply_limit = opts[:deferred_join_multiply_limit] || 2
-
         paginate_and_boundarise_feed_deferred_multiplied_opts(
-          previous_deferred_join_multiply_limit,
-          previous_deferred_join_multiply_limit * 2,
+          (opts[:deferred_join_multiply_limit] || 2) * 2,
+          next_offset,
           opts
         )
       end
