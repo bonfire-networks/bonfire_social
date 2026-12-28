@@ -1191,12 +1191,21 @@ defmodule Bonfire.Social.Quotes do
 
         {:not_authorized, reason}
 
+      {:error, :network_error} ->
+        {:error, "Network error fetching quote authorization"}
+
+      {:error, :forbidden} ->
+        {:error, "The quoted post's instance refused to give us the quote authorization"}
+
+      {:error, other} ->
+        err(other, "Unexpected error fetching quote authorization")
+
       other ->
         other
     end
   end
 
-  # the check alone: unlike `verify_quote_authorization/3`, an authorization that isn't valid changes and sends nothing
+  # the check alone: unlike `verify_quote_authorization/3`, an authorization that isn't valid changes and sends nothing, and an error keeps its reason, by which `ActivityPub.Federator.Worker.run_job/2` decides whether to try again
   defp check_quote_authorization(quote_post, quoted_object, authorization \\ nil) do
     case authorization || fetch_fresh_quote_authorization(quote_post, quoted_object) do
       {:ok, authorization} ->
@@ -1215,17 +1224,11 @@ defmodule Bonfire.Social.Quotes do
             end
         end
 
-      {:error, :network_error} ->
-        {:error, "Network error fetching quote authorization"}
-
-      {:error, :forbidden} ->
-        {:error, "The quoted post's instance refused to give us the quote authorization"}
-
       {:error, :not_found} ->
         {:not_authorized, "Quote authorization not found"}
 
-      {:error, other} ->
-        err(other, "Unexpected error fetching quote authorization")
+      {:error, _reason} = not_checked ->
+        not_checked
     end
   end
 
