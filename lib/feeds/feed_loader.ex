@@ -1144,7 +1144,10 @@ defmodule Bonfire.Social.FeedLoader do
 
       # thread dedup roots the outer query on Pointer, like `make_distinct_by_activity_id_subquery`: a FeedPublish root returns one row per feed the entry was published to, and its outer query only orders, so nothing would collapse them
       # a sort other than by id is rooted on the pointer too: one row per activity, and the inner query already picked them, so the outer needs no dedup of its own (a semi-join repeating the inner query made Postgres join every activity with its preloads before filtering to the page's candidates)
-      if(e(filters, :dedup_by_thread, nil) || !activity_id_sort?(filters[:sort_by]),
+      # and so is a feed whose own query doesn't read `FeedPublish` (eg. bookmarks, which are published to no feed): joined to `FeedPublish`, its page would always be empty
+      pointer_rooted? = !activity_id_sort?(filters[:sort_by]) or !feed_publish_rooted?(query)
+
+      if(e(filters, :dedup_by_thread, nil) || pointer_rooted?,
         do: default_query(opts),
         else: FeedActivities.base_query(opts)
       )
@@ -1157,7 +1160,7 @@ defmodule Bonfire.Social.FeedLoader do
           e(filters, :dedup_by_thread, nil) ->
             &maybe_order_threads_by_latest_activity(&1, filters)
 
-          !activity_id_sort?(filters[:sort_by]) ->
+          pointer_rooted? ->
             & &1
 
           true ->
@@ -1178,6 +1181,11 @@ defmodule Bonfire.Social.FeedLoader do
       |> debug("query with deferred join")
     end
   end
+
+  defp feed_publish_rooted?(%Ecto.Query{from: %{source: {_table, schema}}}),
+    do: schema == FeedActivities.feed_activities_schema()
+
+  defp feed_publish_rooted?(_query), do: false
 
   defp maybe_prepare_per_media_query(initial_query, filters, opts) do
     # tries to speed up queries by applying filters (incl. pagination) in a deferred join before boundarising and extra joins/preloads

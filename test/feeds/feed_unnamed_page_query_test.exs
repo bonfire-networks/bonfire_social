@@ -179,6 +179,39 @@ defmodule Bonfire.Social.FeedUnnamedPageQueryTest do
     end
   end
 
+  # bookmarks are published to no feed, so their page can't be read from `FeedPublish`
+  test "the bookmarks feed finds its page in the first window, and the next page after it", %{
+    author: author
+  } do
+    reader = fake_user!("feed bookmarks reader")
+
+    [first, second] =
+      for i <- 1..2 do
+        post = fake_post!(author, "public", %{post_content: %{html_body: "Bookmarked #{i}"}})
+        assert {:ok, _} = Bonfire.Social.Bookmarks.bookmark(reader, post)
+        post
+      end
+
+    {page, queries} =
+      capture_queries(fn ->
+        FeedLoader.feed(:bookmarks, %{}, current_user: reader, paginate: [limit: 1])
+      end)
+
+    assert [%{activity: %{object_id: object_id}}] = page.edges
+    assert object_id == second.id
+
+    # one page query, so neither the wider window nor the query without one had to run
+    assert [_] = Enum.filter(queries, &(&1 =~ "INNER JOIN (SELECT" and &1 =~ ~r/LIMIT \$\d+$/))
+
+    assert %{edges: [%{activity: %{object_id: next_object_id}}]} =
+             FeedLoader.feed(:bookmarks, %{},
+               current_user: reader,
+               paginate: [limit: 1, after: page.page_info.end_cursor]
+             )
+
+    assert next_object_id == first.id
+  end
+
   defp posts_by(author, reader, paginate) do
     FeedLoader.feed(
       :custom,
