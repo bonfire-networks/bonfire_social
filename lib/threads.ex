@@ -2470,8 +2470,9 @@ defmodule Bonfire.Social.Threads do
     {circle, as_circle_opts} = Bonfire.Boundaries.Circles.query_as_circle(current_user)
 
     Cache.maybe_apply_cached(
-      &do_list_trending/2,
-      [as_circle_opts, limit],
+      &do_list_trending/3,
+      # the origin setting is read here, as for the key, since `single_flight` runs the function in another process
+      [as_circle_opts, limit, Bonfire.Social.Feeds.widget_origin_filters()],
       opts
       |> Keyword.put(:cache_key, trending_circle_key(circle, limit))
       |> Keyword.put_new(:expire, :timer.minutes(60))
@@ -2484,10 +2485,10 @@ defmodule Bonfire.Social.Threads do
     )
   end
 
-  defp do_list_trending(as_circle_opts, limit) do
+  defp do_list_trending(as_circle_opts, limit, filters) do
     case Bonfire.Social.FeedLoader.feed(
            :trending_discussions,
-           Bonfire.Social.Feeds.widget_origin_filters(),
+           filters,
            as_circle_opts ++
              [
                paginate: %{limit: limit},

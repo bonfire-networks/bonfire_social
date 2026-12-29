@@ -64,27 +64,35 @@ defmodule Bonfire.Social.Bonfire.Social.TrendingLinksExtraTest do
   #   assert diverse1_index < popular_index
   # end
 
+  # keep this in a file without `setup_all`: the cached list is loaded in another process, which uses the shared database connection, and a `setup_all` would own that one, so the list would miss what the test itself creates
   test "cache reset clears cached results" do
     # First call populates cache
-    results1 = Bonfire.Social.Media.trending_links()
+    results1 = Bonfire.Social.Media.trending_links(limit: 10)
     assert is_list(results1)
 
     # Reset cache
-    Bonfire.Social.Media.trending_links(cache: :reset)
+    Bonfire.Social.Media.trending_links(limit: 10, cache: :reset)
 
     # Create new link after reset
     user = Fake.fake_user!()
 
     new_post =
       fake_post!(user, "public", %{
-        post_content: %{html_body: "Brand new https://example.com/brandnew"}
+        post_content: %{html_body: "Brand new https://example.com/articleII"}
       })
 
     {:ok, _} = Boosts.boost(user, new_post)
 
+    # the new link is trending when queried directly, so a miss below is the cache's
+    uncached = Bonfire.Social.Media.trending_links(limit: 10, cache: false)
+
+    assert Enum.any?(uncached, &String.contains?(&1.path, "articleII")),
+           "expected articleII when bypassing the cache, got: #{inspect(Enum.map(uncached, & &1.path))}"
+
     # After reset, fresh query should pick up new data
-    results2 = Bonfire.Social.Media.trending_links()
+    results2 = Bonfire.Social.Media.trending_links(limit: 10)
     assert is_list(results2)
+    assert Enum.any?(results2, &String.contains?(&1.path, "articleII"))
   end
 
   test "handles no links gracefully" do
