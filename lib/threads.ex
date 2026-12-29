@@ -1414,14 +1414,19 @@ defmodule Bonfire.Social.Threads do
     paginate_opts =
       paginate_base ++ Activities.order_pagination_opts(opts[:sort_by], opts[:sort_order])
 
-    root_limit = Config.get(:thread_default_root_reply_limit, 15)
+    # `opts[:root_limit]` asks for more than the default first page, eg. as many as a reader had loaded before reconnecting
+    root_limit = max(opts[:root_limit] || 0, Config.get(:thread_default_root_reply_limit, 15))
     hard_limit = Config.get(:thread_pagination_hard_limit, 50)
     total_replies = opts[:total_replies_count]
     cache_key = "thread_small:#{thread_or_comment_id}"
 
     cond do
       opts[:thread_mode] == :flat ->
-        list_flat_replies(thread_or_comment_id, paginate_opts, opts)
+        list_flat_replies(
+          thread_or_comment_id,
+          with_flat_limit(paginate_opts, opts[:root_limit]),
+          opts
+        )
         |> do_list_replies_postload(opts)
 
       (is_integer(total_replies) and total_replies <= hard_limit) or
@@ -1476,6 +1481,12 @@ defmodule Bonfire.Social.Threads do
         do_list_replies_postload(result, opts)
     end
   end
+
+  # a flat thread has no branches, so the limit counts every reply
+  defp with_flat_limit(paginate_opts, limit) when is_integer(limit),
+    do: Keyword.put(paginate_opts, :limit, limit)
+
+  defp with_flat_limit(paginate_opts, _), do: paginate_opts
 
   # A thread with no order chosen reads oldest first, which is what "Thread order" promises in the UI.
   # A chosen order is kept, and so are metric sorts (replies, likes, boosts, trending), whose own default stays :desc in arrange_opts.
