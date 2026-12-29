@@ -288,7 +288,9 @@ defmodule Bonfire.Social.FeedLoader do
         expire: Config.get([__MODULE__, :cached_preset_ttl], to_timeout(minute: 15)),
         # the list is loaded inside the page's process (eg. a dashboard widget), so a load that raises (eg. a query that timed out) gives an empty page, and its failure is kept for a few minutes instead of every page load waiting out the same query again
         guard: true,
-        fallback: []
+        fallback: [],
+        # when the list expires, everyone who asks meanwhile waits for one query instead of each running it
+        single_flight: true
       )
       # `cache: :reset` only removes the list, and returns that removal's result
       |> then(&if(is_list(&1), do: &1, else: []))

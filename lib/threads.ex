@@ -2468,6 +2468,8 @@ defmodule Bonfire.Social.Threads do
       # TODO: once widgets can load async, make this a widget option (with `async:`) rather than set here
       |> Keyword.put(:guard, true)
       |> Keyword.put(:fallback, [])
+      # when the list expires, everyone who loads the widget meanwhile waits for one query instead of each running it
+      |> Keyword.put(:single_flight, true)
     )
   end
 
