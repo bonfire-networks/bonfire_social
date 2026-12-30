@@ -597,7 +597,7 @@ defmodule Bonfire.Social.Threads do
     end
   end
 
-  @doc "Returns the stored total number of direct and nested replies for a thread."
+  @doc "Returns the stored total number of direct and nested replies for a thread, or a map of them by thread ID for a list."
   def count_replies(thread_id) when is_binary(thread_id) do
     base_query()
     |> query_filter(id: thread_id)
@@ -607,6 +607,16 @@ defmodule Bonfire.Social.Threads do
       count when is_integer(count) -> count
       _ -> 0
     end
+  end
+
+  def count_replies([]), do: %{}
+
+  def count_replies(thread_ids) when is_list(thread_ids) do
+    base_query()
+    |> query_filter(id: thread_ids)
+    |> select([replied: replied], {replied.id, replied.total_replies_count})
+    |> repo().all()
+    |> Map.new()
   end
 
   def count_replies(_), do: 0
@@ -949,38 +959,6 @@ defmodule Bonfire.Social.Threads do
 
   defp participant_verb_ids,
     do: Bonfire.Social.Activities.families_verb_ids([:create, :reply])
-
-  @doc "Counts the distinct people who posted in each permitted thread."
-  def count_participants_for_threads(thread_ids, opts \\ [])
-
-  def count_participants_for_threads(thread_ids, opts)
-      when is_binary(thread_ids) or (is_list(thread_ids) and thread_ids != []) do
-    opts = to_options(opts)
-    exclude_table_ids = default_exclude_table_ids()
-
-    thread_ids
-    |> List.wrap()
-    |> thread_activities_query()
-    |> reusable_join(:inner, [activity: activity], subject in Pointer,
-      as: :subject,
-      on: activity.subject_id == subject.id
-    )
-    |> where([subject: subject], subject.table_id not in ^exclude_table_ids)
-    |> Activities.as_permitted_for(opts)
-    |> Ecto.Query.exclude(:select)
-    |> Ecto.Query.exclude(:preload)
-    |> Ecto.Query.exclude(:order_by)
-    |> Ecto.Query.exclude(:distinct)
-    |> group_by([replied: replied], replied.thread_id)
-    |> select(
-      [replied: replied, activity: activity],
-      {replied.thread_id, count(activity.subject_id, :distinct)}
-    )
-    |> repo().many()
-    |> Map.new()
-  end
-
-  def count_participants_for_threads(_, _), do: %{}
 
   defp thread_activities_query(thread_ids) do
     verb_ids = participant_verb_ids()
@@ -2506,69 +2484,49 @@ defmodule Bonfire.Social.Threads do
     end
   end
 
-  @doc "Attaches up to 3 of each thread's participants (`:participants`), and how many others there are (`:participants_more_count`), to each `%{activity: …}` edge, with one batched query for each, and one for the threads' authors. The author is left out, since the post shows them."
-  def attach_participants(edges, current_user) do
-    shown = 3
+  @doc """
+  Attaches each thread's latest reply to its `%{activity: …}` edge, as `last_reply: %{id: reply_id, subject: replier}`, and the whole thread's `thread_reply_count`, since an edge whose object is a reply only knows the replies under it.
 
-    participants_by_thread =
-      list_participants_for_threads(edges,
-        current_user: current_user,
-        # the ones shown, plus the author, who is left out below: each is loaded with profile, icon and character, so 30 per thread (as before) loaded ~10x what a card shows
-        limit: shown + 1,
-        include_tags: false
-      )
-
+  `last_reply` is the latest the current user may see, or nil when that is the edge's own object. The count includes replies hidden from them, as elsewhere.
+  """
+  def attach_last_replies(edges, current_user) do
     thread_ids =
       edges
       |> Enum.map(&e(&1, :activity, :replied, :thread_id, nil))
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
-    participant_counts_by_thread =
-      count_participants_for_threads(thread_ids, current_user: current_user)
+    last_posts =
+      thread_ids
+      # participants come latest post first
+      |> fetch_participants_for_threads(
+        current_user: current_user,
+        limit: 1,
+        exclude_table_ids: default_exclude_table_ids()
+      )
+      |> Map.new(&{&1.thread_id, &1})
 
-    authors_by_thread = thread_authors(thread_ids)
+    reply_counts = count_replies(thread_ids)
 
     Enum.map(edges, fn edge ->
       thread_id = e(edge, :activity, :replied, :thread_id, nil)
+      object_id = e(edge, :activity, :object_id, nil) || id(e(edge, :activity, :object, nil))
 
-      subject_id =
-        e(edge, :activity, :subject_id, nil) || id(e(edge, :activity, :subject, nil))
+      last_reply =
+        case Map.get(last_posts, thread_id) do
+          %{id: id} = post when id not in [thread_id, object_id] ->
+            %{id: id, subject: e(post, :activity, :subject, nil)}
 
-      # a card's activity can be someone else's (eg. a group announcing the post), so the author is looked up, not taken from it
-      author_id = Map.get(authors_by_thread, thread_id) || subject_id
+          _ ->
+            nil
+        end
 
-      participants =
-        participants_by_thread
-        |> Map.get(thread_id, [])
-        |> Enum.reject(&(id(&1) == author_id))
-        |> Enum.take(shown)
-
-      other_participant_count =
-        participant_counts_by_thread
-        |> Map.get(thread_id, 0)
-        |> Kernel.-(1)
-        |> max(0)
-
-      edge
-      |> Map.put(:participants, participants)
-      |> Map.put(
-        :participants_more_count,
-        max(other_participant_count - length(participants), 0)
-      )
+      Map.merge(edge, %{
+        last_reply: last_reply,
+        thread_reply_count: Map.get(reply_counts, thread_id)
+      })
     end)
   end
-
-  defp thread_authors([]), do: %{}
-
-  defp thread_authors(thread_ids),
-    do:
-      from(c in Bonfire.Data.Social.Created,
-        where: c.id in ^thread_ids,
-        select: {c.id, c.creator_id}
-      )
-      |> repo().all()
-      |> Map.new()
 
   @doc "Cache key for `list_trending/3`, the same for everyone signed in, and another for guests. Used by both the loader and any reset, so they can't drift."
   def trending_cache_key(current_user, limit) do

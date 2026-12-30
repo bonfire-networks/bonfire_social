@@ -31,35 +31,99 @@ defmodule Bonfire.Social.ThreadsParticipantsTest do
     assert first_participant.id == user.id
   end
 
-  # the facepile on discussion previews: the post already shows its author, and the card's activity may be someone else's (eg. a group announcing the post)
-  test "attach_participants gives each thread's other participants, not its author, even when the card's activity is someone else's" do
-    author = Fake.fake_user!("author")
-    replier = Fake.fake_user!("replier")
-    announcer = Fake.fake_user!("announcer")
+  describe "attach_last_replies/2" do
+    setup do
+      author = Fake.fake_user!("author")
+      %{author: author, viewer: Fake.fake_user!("viewer"), post: publish!(author, "public")}
+    end
 
-    {:ok, post} =
-      Posts.publish(
-        current_user: author,
-        post_attrs: %{post_content: %{html_body: "<p>a discussion</p>"}},
-        boundary: "public"
-      )
+    defp publish!(user, boundary, attrs \\ %{}) do
+      {:ok, post} =
+        Posts.publish(
+          current_user: user,
+          post_attrs: Map.merge(%{post_content: %{html_body: "<p>some text</p>"}}, attrs),
+          boundary: boundary
+        )
 
-    {:ok, _} =
-      Posts.publish(
-        current_user: replier,
-        post_attrs: %{post_content: %{html_body: "<p>a reply</p>"}, reply_to_id: post.id},
-        boundary: "public"
-      )
+      post
+    end
 
-    assert [%{participants: participants, participants_more_count: 0}] =
-             Threads.attach_participants(
-               [%{activity: %{subject_id: announcer.id, replied: %{thread_id: post.id}}}],
-               author
-             )
+    defp last_reply(post, viewer, object_id \\ nil) do
+      edge = %{
+        activity: %{object_id: object_id || post.id, replied: %{thread_id: post.id}}
+      }
 
-    ids = Enum.map(participants, & &1.id)
-    assert replier.id in ids
-    refute author.id in ids
+      assert [%{last_reply: last_reply}] = Threads.attach_last_replies([edge], viewer)
+      last_reply
+    end
+
+    test "gives the latest reply and who wrote it", ctx do
+      publish!(Fake.fake_user!("first"), "public", %{reply_to_id: ctx.post.id})
+      latest = Fake.fake_user!("latest")
+      reply = publish!(latest, "public", %{reply_to_id: ctx.post.id})
+
+      assert %{id: id, subject: subject} = last_reply(ctx.post, ctx.viewer)
+      assert id == reply.id
+      assert subject.id == latest.id
+      assert subject.profile.name
+    end
+
+    test "counts the author's own reply", ctx do
+      publish!(Fake.fake_user!("replier"), "public", %{reply_to_id: ctx.post.id})
+      reply = publish!(ctx.author, "public", %{reply_to_id: ctx.post.id})
+
+      assert %{id: id, subject: subject} = last_reply(ctx.post, ctx.viewer)
+      assert id == reply.id
+      assert subject.id == ctx.author.id
+    end
+
+    test "is nil without replies", ctx do
+      assert last_reply(ctx.post, ctx.viewer) == nil
+    end
+
+    test "passes over a reply the viewer can't see", ctx do
+      visible = publish!(Fake.fake_user!("visible"), "public", %{reply_to_id: ctx.post.id})
+      hidden_replier = Fake.fake_user!("hidden")
+      hidden = publish!(hidden_replier, "private", %{reply_to_id: ctx.post.id})
+
+      assert last_reply(ctx.post, ctx.viewer).id == visible.id
+      assert last_reply(ctx.post, nil).id == visible.id
+      assert last_reply(ctx.post, hidden_replier).id == hidden.id
+    end
+
+    test "is nil when the latest reply is the card's own post", ctx do
+      reply = publish!(Fake.fake_user!("replier"), "public", %{reply_to_id: ctx.post.id})
+
+      assert last_reply(ctx.post, ctx.viewer, reply.id) == nil
+    end
+
+    test "counts the whole thread's replies, also for a card whose post is one of them", ctx do
+      reply = publish!(Fake.fake_user!("one"), "public", %{reply_to_id: ctx.post.id})
+      # beside the card's post, then under it
+      publish!(Fake.fake_user!("two"), "public", %{reply_to_id: ctx.post.id})
+      publish!(Fake.fake_user!("three"), "public", %{reply_to_id: reply.id})
+
+      for object_id <- [ctx.post.id, reply.id] do
+        edge = %{activity: %{object_id: object_id, replied: %{thread_id: ctx.post.id}}}
+
+        assert [%{thread_reply_count: 3}] = Threads.attach_last_replies([edge], ctx.viewer)
+      end
+    end
+
+    test "gives each thread its own", ctx do
+      other_post = publish!(ctx.author, "public")
+      reply = publish!(Fake.fake_user!("one"), "public", %{reply_to_id: ctx.post.id})
+      other_reply = publish!(Fake.fake_user!("two"), "public", %{reply_to_id: other_post.id})
+
+      edges =
+        for post <- [ctx.post, other_post],
+            do: %{activity: %{object_id: post.id, replied: %{thread_id: post.id}}}
+
+      assert [reply.id, other_reply.id] ==
+               edges
+               |> Threads.attach_last_replies(ctx.viewer)
+               |> Enum.map(& &1.last_reply.id)
+    end
   end
 
   test "list_participants returns all participants in a thread" do
@@ -543,69 +607,6 @@ defmodule Bonfire.Social.ThreadsParticipantsTest do
 
     assert author.id in participant_ids
     refute mentioned.id in participant_ids
-  end
-
-  test "count_participants_for_threads returns distinct permitted poster counts per thread" do
-    author = Fake.fake_user!("author")
-    viewer = Fake.fake_user!("viewer")
-    first_replier = Fake.fake_user!("first replier")
-    second_replier = Fake.fake_user!("second replier")
-    hidden_replier = Fake.fake_user!("hidden replier")
-
-    {:ok, first_post} =
-      Posts.publish(
-        current_user: author,
-        post_attrs: %{post_content: %{html_body: "<p>first thread</p>"}},
-        boundary: "public"
-      )
-
-    {:ok, second_post} =
-      Posts.publish(
-        current_user: author,
-        post_attrs: %{post_content: %{html_body: "<p>second thread</p>"}},
-        boundary: "public"
-      )
-
-    for replier <- [first_replier, second_replier] do
-      assert {:ok, _reply} =
-               Posts.publish(
-                 current_user: replier,
-                 post_attrs: %{
-                   post_content: %{html_body: "<p>reply</p>"},
-                   reply_to_id: first_post.id
-                 },
-                 boundary: "public"
-               )
-    end
-
-    assert {:ok, _reply} =
-             Posts.publish(
-               current_user: first_replier,
-               post_attrs: %{
-                 post_content: %{html_body: "<p>reply</p>"},
-                 reply_to_id: second_post.id
-               },
-               boundary: "public"
-             )
-
-    assert {:ok, _hidden_reply} =
-             Posts.publish(
-               current_user: hidden_replier,
-               post_attrs: %{
-                 post_content: %{html_body: "<p>hidden reply</p>"},
-                 reply_to_id: first_post.id
-               },
-               boundary: "mentions"
-             )
-
-    counts =
-      Threads.count_participants_for_threads(
-        [first_post.id, second_post.id],
-        current_user: viewer
-      )
-
-    assert counts[first_post.id] == 3
-    assert counts[second_post.id] == 2
   end
 
   test "list_participants_for_threads applies the preview limit independently to each thread" do
