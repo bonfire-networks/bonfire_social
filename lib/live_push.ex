@@ -215,6 +215,14 @@ defmodule Bonfire.Social.LivePush do
     end)
   end
 
+  @doc "Tells whoever has this feed's badge open how many unseen items it has left, once some of them were read."
+  def set_counter(feed_id, count) do
+    PubSub.broadcast(
+      "unseen_count:#{feed_id}",
+      {{Bonfire.Social.Feeds, :count_set}, %{feed_id: feed_id, count: count}}
+    )
+  end
+
   # `:with_object_peered` as in the feed's own default preloads: the card's Copy link and where the post came from are read from the object's `:peered`
   defp live_push_preloads(%Activity{object: object}, opts) do
     [:feed_metadata, :feed_postload, :with_object_peered]

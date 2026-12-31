@@ -3022,11 +3022,18 @@ defmodule Bonfire.Social.Activities do
     end
   end
 
-  # an edge type can name what its activity was for, beyond what its verb says (answers to an event are all a `:join`): extensions declare that as `edge_experiences`, from the edge's table id to the experience. Only where the activity's edge is loaded, which is nil elsewhere
+  # an edge type can name what its activity was for, beyond what its verb says (answers to an event are all a `:join`): extensions declare that as `edge_experiences`, from the experience to the edge's table id, or to `{table_id, verb}` where one edge type is used for several (a keyword list, so that what each extension declares is merged). Only where the activity's edge is loaded, which is nil elsewhere
   defp edge_experience(activity) do
     case e(activity, :edge, :table_id, nil) do
-      nil -> nil
-      table_id -> Map.get(Config.get([__MODULE__, :edge_experiences], %{}), table_id)
+      nil ->
+        nil
+
+      table_id ->
+        verb = verb_slug(activity)
+
+        Enum.find_value(Config.get([__MODULE__, :edge_experiences], []), fn {experience, declared} ->
+          if declared in [table_id, {table_id, verb}], do: experience
+        end)
     end
   end
 

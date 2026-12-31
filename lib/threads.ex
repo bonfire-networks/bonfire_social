@@ -246,22 +246,24 @@ defmodule Bonfire.Social.Threads do
       left_join: thread_peered in Peered,
       on: thread_peered.id == replied.thread_id,
       where: p.id == ^id and not is_nil(p.deleted_at),
-      select: {replied, thread_peered}
+      select: {p, replied, thread_peered}
     )
     |> repo().all()
     |> case do
       [] ->
         nil
 
-      [{replied, thread_peered}] ->
+      [{pointer, replied, thread_peered}] ->
         replied =
           replied ||
             Changesets.set_state(%Replied{id: id, thread_id: id, path: []}, :loaded)
 
-        %{
-          id: id,
-          replied: Map.put(replied, :thread, %{id: replied.thread_id, peered: thread_peered})
-        }
+        # the loaded pointer rather than a map of its id: `make_threaded/3` puts it as the `reply_to` association, which would insert a map as a new pointer
+        Map.put(
+          pointer,
+          :replied,
+          Map.put(replied, :thread, %{id: replied.thread_id, peered: thread_peered})
+        )
     end
   end
 

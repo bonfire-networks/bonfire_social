@@ -15,6 +15,7 @@ defmodule Bonfire.Social.FeedActivities do
   # alias Bonfire.Boundaries
   alias Bonfire.Data.Social.Activity
   alias Bonfire.Data.Social.FeedPublish
+  alias Bonfire.Data.Social.Replied
   alias Bonfire.Data.Social.Seen
   alias Bonfire.Data.Edges.Edge
   alias Bonfire.Social.Activities
@@ -877,8 +878,33 @@ defmodule Bonfire.Social.FeedActivities do
     _current_user = current_user_required!(opts)
 
     unseen_query(feed_id, opts)
-    ~> select([c], %{id: c.id})
-    ~> repo().all()
-    ~> Bonfire.Social.Seen.mark_seen(opts, ...)
+    ~> mark_query_seen(opts)
+  end
+
+  @doc """
+  Marks the unseen items of one thread in a feed as seen for the current user, including what started the thread (which `Bonfire.Social.Threads.mark_all_seen/2` leaves out).
+
+  ## Examples
+
+      > mark_thread_seen(:inbox, thread_id, current_user: me)
+      number_of_marked_items
+  """
+  def mark_thread_seen(feed_id, thread_id, opts) do
+    _current_user = current_user_required!(opts)
+
+    unseen_query(feed_id, opts)
+    ~> join(:left, [fp], replied in Replied, on: replied.id == fp.id)
+    ~> where(
+      [fp, _seen_edge, replied],
+      replied.thread_id == ^thread_id or fp.id == ^thread_id
+    )
+    ~> mark_query_seen(opts)
+  end
+
+  defp mark_query_seen(query, opts) do
+    query
+    |> select([c], %{id: c.id})
+    |> repo().all()
+    |> Bonfire.Social.Seen.mark_seen(opts, ...)
   end
 end
