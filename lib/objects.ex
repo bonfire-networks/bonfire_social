@@ -1432,6 +1432,8 @@ defmodule Bonfire.Social.Objects do
   @doc """
   Resets the preset boundary for an object, if the user may configure it (or with `skip_boundary_check: true` in the options, for callers that have checked already, such as the system or a group's moderators).
 
+  Whatever audience the object has now is replaced. `previous_preset` only counts with a `boundaries_caretaker` (groups), whose other ACLs have to stay.
+
   ## Examples
 
       iex> reset_preset_boundary(%User{}, %Object{}, "public", [to_boundaries: "local"], __MODULE__)
@@ -1450,10 +1452,21 @@ defmodule Bonfire.Social.Objects do
     if skip? or
          Bonfire.Boundaries.Controlleds.may_configure?(creator, thing) do
       do_reset_preset_boundary(creator, thing, previous_preset, opts_or_attrs, for_module)
+      |> tap(&if match?({:ok, _}, &1), do: reindex_post(thing))
       |> maybe_purge_circle_members_embed(thing)
     else
       error(thing, "No permission to change the boundary of this")
       {:error, :not_permitted}
+    end
+  end
+
+  @doc "Moves a post to the search index its current audience calls for, as one narrowed from public would otherwise stay in the public index. Does nothing for other types."
+  def reindex_post(thing) do
+    with {:ok, %Bonfire.Data.Social.Post{} = post} <-
+           Bonfire.Common.Needles.get(uid(thing), skip_boundary_check: true) do
+      # with its creator, whose choice to be indexed or not applies, whoever changes the audience
+      post = repo().maybe_preload(post, [:post_content, :replied, created: [:creator]])
+      maybe_apply(Bonfire.Search, :maybe_index, [post, nil, []], fallback_return: nil)
     end
   end
 
@@ -1490,7 +1503,12 @@ defmodule Bonfire.Social.Objects do
         # debug(thing, "reset boundary of")
         set_opts =
           [
-            remove_previous_preset: previous_preset,
+            # a group's ACLs also say who may join and post, so its callers name what to remove
+            remove_previous_preset:
+              if(e(opts_or_attrs, :boundaries_caretaker, nil),
+                do: previous_preset,
+                else: :current_audience
+              ),
             to_boundaries: to_boundaries,
             to_circles:
               e(opts_or_attrs, :attrs, :to_circles, nil) || e(opts_or_attrs, :to_circles, nil),
