@@ -295,34 +295,41 @@ defmodule Bonfire.Social.Threads do
   end
 
   @doc """
-  A placeholder's post has arrived, created under its id (`Bonfire.Federate.ActivityPub.Incoming`): the replies that were waiting under it already point at it, so only what depends on where the post itself landed is put right. Its reply counts, as its `Replied` is new, and the `thread_id` and `path` of everything under it, which follow where it landed rather than where its placeholder stood.
+  A placeholder's post has arrived, created under its id (`Bonfire.Federate.ActivityPub.Incoming`): the replies that were waiting under it already point at it, so only what depends on where the post itself landed is put right. Its reply counts, as its `Replied` is new, and the `thread_id` and `path` of everything under it, which follow where it landed rather than where its placeholder stood. Then whoever has the thread open is told (`Bonfire.Social.LivePush.placeholder_filled/2`).
   """
   def placeholder_filled(id) do
-    with %Replied{} = replied <- repo().get(Replied, id) do
-      repo().transact_with(fn ->
-        # what is above it in each path below it is replaced by its own path
-        from(r in Replied,
-          where: fragment("? @> ?", r.path, type(^[id], {:array, Needle.ULID})),
-          update: [
-            set: [
-              thread_id: ^replied.thread_id,
-              path:
-                fragment(
-                  "? || (?)[array_position(?, ?):]",
-                  type(^replied.path, {:array, Needle.ULID}),
-                  r.path,
-                  r.path,
-                  type(^id, Needle.ULID)
-                )
-            ]
-          ]
-        )
-        |> repo().update_all([])
+    with %Replied{} = replied <- repo().get(Replied, id),
+         {:ok, _} = filled <- put_right_below_filled(id, replied) do
+      Bonfire.Social.LivePush.placeholder_filled(replied.thread_id, id)
 
-        recount_replies(id)
-        {:ok, id}
-      end)
+      filled
     end
+  end
+
+  defp put_right_below_filled(id, replied) do
+    repo().transact_with(fn ->
+      # what is above it in each path below it is replaced by its own path
+      from(r in Replied,
+        where: fragment("? @> ?", r.path, type(^[id], {:array, Needle.ULID})),
+        update: [
+          set: [
+            thread_id: ^replied.thread_id,
+            path:
+              fragment(
+                "? || (?)[array_position(?, ?):]",
+                type(^replied.path, {:array, Needle.ULID}),
+                r.path,
+                r.path,
+                type(^id, Needle.ULID)
+              )
+          ]
+        ]
+      )
+      |> repo().update_all([])
+
+      recount_replies(id)
+      {:ok, id}
+    end)
   end
 
   # what the `Replied` trigger counts for `id`, over the rows there are now: a direct reply, and every other row in its thread or below it in a path

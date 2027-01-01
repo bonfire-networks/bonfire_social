@@ -129,6 +129,14 @@ defmodule Bonfire.Social.LivePush do
   @doc "Tells anyone who has the activity itself open that it's deleted. Not for one that only leaves a feed (eg. a group's submissions), as it would vanish while being read."
   def hide_deleted_live(activity_id), do: hide_live(activity_id, activity_id)
 
+  @doc "Tells anyone who has the thread open that the post `id`, which was missing from it, can now be shown in its place (`Bonfire.Social.Threads.placeholder_filled/1`). `emit_live/3` pushes the post too, but while it is still being created."
+  def placeholder_filled(thread_id, id) do
+    PubSub.broadcast(
+      thread_id,
+      {{Bonfire.Social.Threads.LiveHandler, :placeholder_filled}, {thread_id, id}}
+    )
+  end
+
   @doc """
   The live half of sending a direct message: everything `emit_live/3` does, plus what only messages need.
 
