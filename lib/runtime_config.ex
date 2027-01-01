@@ -264,7 +264,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             :rsvp_going,
             :rsvp_interested,
             :rsvp_not_going,
-            :rsvp_invited
+            :rsvp_invited,
+            :shared_with
           ],
           phrases: %{
             thread_reply: l("replied in a discussion you follow"),
@@ -272,7 +273,8 @@ defmodule Bonfire.Social.RuntimeConfig do
             rsvp_going: %{for_subject: l("You're going to"), other: l("is going to")},
             rsvp_interested: l("is interested in"),
             rsvp_not_going: l("can't go to"),
-            rsvp_invited: l("invited you to")
+            rsvp_invited: l("invited you to"),
+            shared_with: l("shared this with you")
           },
           catch_all: true,
           # what a Mastodon client's list selects this by: a new post from someone the reader asked to hear from is Mastodon's `status`. Without it the Mastodon list never queries this category, so a bell post never reaches a client

@@ -238,13 +238,21 @@ defmodule Bonfire.Social.APActivities do
         reference_nested_objects(object)
 
       is_map(object) ->
-        Enum.into(%{"object" => reference_nested_objects(object)}, activity || %{})
+        (activity || %{})
+        |> reference_target()
+        |> Map.put("object", reference_nested_objects(object))
 
       true ->
         reference_nested_objects(activity || %{})
     end
     |> debug("json to store")
   end
+
+  # the adapter puts the loaded target in the activity, for the modules that read it
+  defp reference_target(%{"target" => %{data: _} = target} = activity),
+    do: Map.put(activity, "target", reference(target))
+
+  defp reference_target(activity), do: activity
 
   # An `Update` is about an object we may already hold, found through the pointer of its AP object (the same AP id is what `ActivityPub.update` just rewrote). Without one it is received as a new object, as before.
   defp existing_apactivity(activity, object) do
@@ -437,6 +445,9 @@ defmodule Bonfire.Social.APActivities do
       _ -> id
     end
   end
+
+  # one that was loaded already
+  defp reference(%{data: %{"id" => id}}) when is_binary(id), do: reference(id)
 
   defp reference(other), do: other
 
