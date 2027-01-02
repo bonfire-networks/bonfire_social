@@ -344,6 +344,29 @@ if Application.compile_env(:bonfire_api_graphql, :modularity) != :disabled and
         resolve(Helpers.dataloader(Needle.Pointer, :object_post_content))
       end
 
+      @desc "Whether its object is marked sensitive: then its body belongs behind a content warning, and its `summary`, if it has one, is the text of that warning. Otherwise a `summary` is only a summary. Null when its viewer may only discover it"
+      field(:sensitive, :boolean) do
+        resolve(fn
+          %{restricted: true}, _args, _info ->
+            {:ok, nil}
+
+          %{sensitive: %Ecto.Association.NotLoaded{}} = activity,
+          _args,
+          %{context: %{loader: loader}} ->
+            loader
+            |> Dataloader.load(Needle.Pointer, :sensitive, activity)
+            |> Helpers.on_load(fn loader ->
+              {:ok,
+               Dataloader.get(loader, Needle.Pointer, :sensitive, activity)
+               |> e(:is_sensitive, nil) == true}
+            end)
+
+          # use-parent fast path: preloaded with the feed (eg. by `:with_object_more`)
+          activity, _args, _info ->
+            {:ok, e(activity, :sensitive, :is_sensitive, nil) == true}
+        end)
+      end
+
       # Dataloader fields for peered and created associations (prevents N+1 queries)
       field :peered, :peered do
         resolve(Helpers.dataloader(Needle.Pointer, :peered))
